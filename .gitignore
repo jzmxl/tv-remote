@@ -1,0 +1,6 @@
+ios/*.xcodeproj
+ios/Info.plist
+ios/build
+ios/sim
+out
+__pycache__
