@@ -7,7 +7,7 @@ permissions: { contents: write }
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -35,15 +35,15 @@ jobs:
           xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
           xcrun simctl install "$ID" ios/sim/Build/Products/Debug-iphonesimulator/TVRemote.app
           APP=uk.co.jzmxl.tvremote
-          xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testKey HOME; sleep 20
+          xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testKeys HOME,1,VOLUMEUP; for i in $(seq 90); do grep -q VOLUMEUP 1.log && grep -q VOLUMEUP 2.log && break; sleep 2; done; sleep 3
           xcrun simctl io "$ID" screenshot out/remote.png
           for s in touchpad apps more keyboard settings; do
-            xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 12
+            xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 45
             xcrun simctl io "$ID" screenshot out/$s.png
           done
-          xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP; sleep 8; xcrun simctl io "$ID" screenshot out/setup.png
+          xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP; sleep 25; xcrun simctl io "$ID" screenshot out/setup.png
           cat 1.log; echo; cat 2.log
-          grep -q "button HOME" 1.log && grep -q "button HOME" 2.log
+          for l in 1.log 2.log; do for k in HOME 1 VOLUMEUP; do grep -qx "button $k" $l || { echo "$k never reached $l"; exit 1; }; done; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: build, path: "out/*.*" }

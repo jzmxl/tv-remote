@@ -49,16 +49,18 @@ struct Root: View {
             .environment(hub).preferredColorScheme(.dark)
         }
         .task {
-            // Lets the build open a screen and press a key by itself.
+            // Lets the build open a screen and press keys by itself, once the TVs are connected.
             let start = UserDefaults.standard
-            if let name = start.string(forKey: "testScreen") {
-                try? await Task.sleep(for: .seconds(4))
-                touchpad = name == "touchpad"
-                sheet = Sheet(rawValue: name)
+            let screen = start.string(forKey: "testScreen"), keys = start.string(forKey: "testKeys")
+            guard screen != nil || keys != nil else { return }
+            for _ in 0..<120 where !hub.links.allSatisfy(\.isOn) || hub.apps.isEmpty {
+                try? await Task.sleep(for: .milliseconds(500))
             }
-            if let key = start.string(forKey: "testKey") {
-                try? await Task.sleep(for: .seconds(4))
-                hub.press(key)
+            touchpad = screen == "touchpad"
+            sheet = screen.flatMap(Sheet.init(rawValue:))
+            for key in (keys ?? "").split(separator: ",") {
+                hub.press(String(key))
+                try? await Task.sleep(for: .milliseconds(200))
             }
         }
     }
@@ -123,19 +125,23 @@ struct Root: View {
         HStack(spacing: 6) {
             tab("Remote", "av.remote", on: !touchpad) { touchpad = false }
             tab("Touchpad", "hand.draw", on: touchpad) { touchpad = true }
-            tab("Keyboard", "keyboard", on: hub.active.contains(where: \.wantsText)) { sheet = .keyboard }
+            tab("Keyboard", "keyboard", on: false, dot: hub.active.contains(where: \.wantsText)) { sheet = .keyboard }
             tab("Apps", "square.grid.2x2", on: false) { sheet = .apps }
         }
         .padding(.horizontal, 12)
     }
 
-    private func tab(_ name: String, _ symbol: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+    private func tab(_ name: String, _ symbol: String, on: Bool, dot: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button {
             hub.buzz(.light)
             action()
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(height: 23)
+                    .overlay(alignment: .topTrailing) {
+                        // The TV is waiting for text.
+                        if dot { Circle().fill(Look.red).frame(width: 9, height: 9).offset(x: 6, y: -1) }
+                    }
                 Text(name).font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(on ? Look.tint : Look.quiet).frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
