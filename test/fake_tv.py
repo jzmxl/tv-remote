@@ -5,17 +5,18 @@
 Listens on wss 3001 when a certificate is given, or else on ws 3000. Everything it is told goes in LOG,
 one line each. --modern turns down the signed registration, as newer TVs do.
 """
-import argparse, asyncio, json, ssl
+import argparse, asyncio, json, ssl, urllib.request
 import websockets
 
 p = argparse.ArgumentParser()
 p.add_argument("host"); p.add_argument("log")
 p.add_argument("--cert", nargs=2); p.add_argument("--modern", action="store_true")
-p.add_argument("--refuse", action="store_true"); p.add_argument("--name", default="Test TV")
+p.add_argument("--box"); p.add_argument("--refuse", action="store_true"); p.add_argument("--name", default="Test TV")
 a = p.parse_args()
 scheme, port = ("wss", 3001) if a.cert else ("ws", 3000)
 KEY = "key-" + a.host
 volume, muted, power, app, text = 12, False, "Active", "com.webos.app.hdmi3", ""
+sound, picture, alert = "tv_speaker", "cinema", None
 followers = []  # (socket, id, uri)
 
 APPS = ["Netflix:netflix", "Prime Video:amazon", "YouTube AdFree:youtube.leanback.v4", "Jellyfin:org.jellyfin.webos",
@@ -30,6 +31,7 @@ def log(line):
 def status(uri):
     if uri.endswith("getPowerState"): return {"state": power}
     if uri.endswith("audio/getVolume"): return {"volumeStatus": {"volume": volume, "muteStatus": muted}}
+    if uri.endswith("getSoundOutput"): return {"soundOutput": sound}
     if uri.endswith("getForegroundAppInfo"): return {"appId": app}
     if uri.endswith("registerRemoteKeyboard"): return {"currentWidget": {"focus": True}}
     return {}
@@ -55,7 +57,8 @@ async def buttons(ws):
 
 
 async def answer(ws, m):
-    global muted, power, app, text, volume
+    global muted, power, app, text, volume, sound, picture, alert
+    failed = False
     uri, body, extra = m["uri"], m.get("payload", {}), {}
     if m["type"] == "subscribe":
         followers.append((ws, m["id"], uri))
@@ -66,17 +69,36 @@ async def answer(ws, m):
         extra = {"devices": [{"id": f"HDMI_{n}", "label": l, "appId": f"com.webos.app.hdmi{n}", "connected": c}
                              for n, l, c in [(1, "PS5", True), (2, "HDMI 2", False), (3, "Virgin TV", True)]]}
     elif uri.endswith("getinfo"): extra = {"wiredInfo": {"macAddress": "AA:BB:CC:00:11:22"}, "wifiInfo": {"macAddress": "AA:BB:CC:00:11:23"}}
+    elif uri.endswith("getSystemSettings"): extra = {"settings": {"pictureMode": picture}}
     else:
         log("call " + uri.removeprefix("ssap://") + " " + json.dumps(body, ensure_ascii=False, sort_keys=True))
         if uri.endswith("setMute"): muted = body["mute"]
         if uri.endswith("setVolume"): volume = body["volume"]
+        if uri.endswith("changeSoundOutput"):
+            failed = body["output"] == "bt_soundbar"
+            if not failed: sound = body["output"]
+        # The first TV is the older kind: it only takes a picture change through a message. The other refuses it.
+        if uri.endswith("setSystemSettings"): failed = True
+        if uri.endswith("createAlert"):
+            alert, failed = body["onclose"]["params"]["settings"]["pictureMode"], a.modern
+            extra = {"alertId": "alert1"}
+        if uri.endswith("closeAlert"): picture = alert
+        if uri.endswith("viewer/open"): failed = a.modern
+        if uri.endswith("viewer/open") and not failed or uri.endswith("launcher/open"):
+            asyncio.get_running_loop().run_in_executor(None, fetch, body["target"])
+        if uri.endswith("turnOffScreen"):
+            failed = "tvpower" in uri and not a.modern
+            if not failed: power = "Screen Off"
+        if uri.endswith("turnOnScreen"): power = "Active"
+        if uri.endswith("switchInput"): app = "com.webos.app.hdmi" + body["inputId"][-1]
         if uri.endswith("turnOff"): power = "Active Standby"
         if uri.endswith("turnOn"): power = "Active"
         if uri.endswith("applicationManager/launch"): app = body["id"]
         if uri.endswith("insertText"): text += body["text"]
         if uri.endswith("deleteCharacters"): text = text[:-body["count"]]
         if uri.endswith("sendEnterKey"): log("text " + text)
-    await ws.send(json.dumps({"id": m["id"], "type": "response", "payload": {"returnValue": True, **extra}}))
+    await ws.send(json.dumps({"id": m["id"], "type": "error" if failed else "response",
+                              "payload": {"returnValue": not failed, **({} if failed else extra)}}))
     if m["type"] == "request": await tell_followers()
 
 
@@ -106,11 +128,33 @@ async def serve(ws):
             await answer(ws, m)
 
 
+def fetch(url):
+    """Gets what the remote wants shown, in two parts as a TV's player does."""
+    try:
+        whole = urllib.request.urlopen(url, timeout=8)
+        kind, body = whole.headers["Content-Type"], whole.read()
+        part = urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=2-9"}), timeout=8)
+        log(f"fetched {kind} {len(body) > 100} {part.status}")
+    except Exception as e:
+        log(f"fetch failed {e}")
+
+
+async def box(reader, writer):
+    """A pretend TiVo box, which takes one line at a time."""
+    writer.write(b"CH_STATUS 0101 LOCAL\r")
+    while line := await reader.readuntil(b"\r"):
+        words = line.decode().split()
+        log("box " + " ".join(words))
+        if words[0] == "SETCH":
+            writer.write(b"CH_FAILED INVALID_CHANNEL\r" if words[1] == "999" else b"CH_STATUS %04d LOCAL\r" % int(words[1]))
+
+
 async def main():
     tls = None
     if a.cert:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(*a.cert)
+    if a.box: await asyncio.start_server(box, a.box, 31339)
     async with websockets.serve(serve, a.host, port, ssl=tls):
         print("ready", flush=True)
         await asyncio.Future()

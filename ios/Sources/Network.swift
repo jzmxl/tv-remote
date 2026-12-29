@@ -97,6 +97,64 @@ final class WebWire: NSObject, Wire, URLSessionWebSocketDelegate, @unchecked Sen
     }
 }
 
+/// A plain connection that sends and receives lines of text, for the TiVo box.
+final class LineWire: Wire, @unchecked Sendable {
+    private let link: NWConnection
+    private let queue = DispatchQueue(label: "line")
+    private var buffer = Data()
+
+    private init(_ host: String, _ port: UInt16) {
+        link = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    }
+
+    static func open(_ host: String, _ port: UInt16) async throws -> any Wire {
+        let wire = LineWire(host, port)
+        wire.link.start(queue: wire.queue)
+        for _ in 0..<30 {
+            switch wire.link.state {
+            case .ready: return wire
+            case .failed, .cancelled: throw LinkError.closed
+            default: try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        wire.close()
+        throw LinkError.timedOut
+    }
+
+    func send(_ text: String) {
+        link.send(content: Data(text.utf8), completion: .contentProcessed { [weak self] error in
+            if error != nil { self?.close() }
+        })
+    }
+
+    func receive() async throws -> String {
+        while true {
+            if let end = buffer.firstIndex(where: { $0 == 13 || $0 == 10 }) {
+                let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
+                buffer = Data(buffer[(end + 1)...])
+                if line.isEmpty { continue }
+                return line
+            }
+            let more: Data = try await withCheckedThrowingContinuation { done in
+                link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, error in
+                    if let data, !data.isEmpty { done.resume(returning: data) } else { done.resume(throwing: error ?? LinkError.closed) }
+                }
+            }
+            buffer.append(more)
+        }
+    }
+
+    func ping() {}
+    func close() { link.cancel() }
+}
+
+enum Wires {
+    static let open: WireOpener = { url in
+        if url.scheme == "tcp" { return try await LineWire.open(url.host() ?? "", UInt16(url.port ?? BoxLink.port)) }
+        return try await WebWire.open(url)
+    }
+}
+
 enum HomeNetwork {
     static func isHome(_ host: String) -> Bool {
         let parts = host.split(separator: ".").compactMap { Int($0) }
@@ -164,12 +222,12 @@ struct FoundTV: Identifiable, Sendable {
 enum TVFinder {
     static func find() async -> [FoundTV] {
         async let names = airplayNames()
-        async let hosts = answering()
+        async let hosts = answering([3001, 3000])
         let (named, open) = await (names, hosts)
         return await withTaskGroup(of: FoundTV?.self) { group in
             for host in Set(open + named.keys) {
                 group.addTask {
-                    guard let uuid = await TVLink.identify(host, open: WebWire.open) else { return nil }
+                    guard let uuid = await TVLink.identify(host, open: Wires.open) else { return nil }
                     return FoundTV(name: named[host] ?? "TV", host: host, uuid: uuid)
                 }
             }
@@ -179,7 +237,10 @@ enum TVFinder {
         }
     }
 
-    private static func answering() async -> [String] {
+    /// Addresses of Virgin V6 and TiVo boxes that have Network Remote Control on.
+    static func boxes() async -> [String] { await answering([UInt16(BoxLink.port)]).sorted() }
+
+    private static func answering(_ ports: [UInt16]) async -> [String] {
         guard let mine = HomeNetwork.wifiAddress(), HomeNetwork.isHome(mine) else { return [] }
         let base = mine.split(separator: ".").prefix(3).joined(separator: ".")
         let all = (1...254).map { "\(base).\($0)" }.filter { $0 != mine }
@@ -188,8 +249,10 @@ enum TVFinder {
             await withTaskGroup(of: String?.self) { group in
                 for host in all[start..<min(start + 64, all.count)] {
                     group.addTask {
-                        if await answers(host, 3001) { return host }
-                        return await answers(host, 3000) ? host : nil
+                        for port in ports {
+                            if await answers(host, port) { return host }
+                        }
+                        return nil
                     }
                 }
                 for await host in group { if let host { open.append(host) } }

@@ -23,6 +23,16 @@ struct SavedTV: Codable, Identifiable, Equatable, Sendable {
     /// Newer TVs turn down the signed registration and want the plain one.
     var unsigned = false
     var uuid: String?
+    var box: SavedBox?
+}
+
+/// A TiVo box on one of the TV's inputs.
+struct SavedBox: Codable, Equatable, Sendable {
+    var host: String
+    /// The app id of the input that it is plugged into.
+    var input: String?
+    /// Send the arrows, OK and Back to the box too, for TVs that don't pass them on.
+    var arrows = false
 }
 
 /// One open WebSocket. Sends keep their order; a failed send closes the wire, so `receive` throws.
@@ -50,6 +60,12 @@ final class TVLink: Identifiable {
     private(set) var foreground = ""
     private(set) var apps: [TVApp] = []
     private(set) var inputs: [TVInput] = []
+    private(set) var soundOutput = ""
+    private(set) var pictureMode = ""
+    private(set) var screenOff = false
+    /// Set once this TV has turned down a picture change, so the app can stop offering it.
+    private(set) var pictureLocked = false
+    private(set) var box: BoxLink?
     /// True while a text box is selected on the TV.
     private(set) var wantsText = false
     private(set) var wakingUntil = Date.distantPast
@@ -88,6 +104,7 @@ final class TVLink: Identifiable {
         run += 1
         let mine = run
         if state != .off { state = .connecting }
+        startBox()
         loop = Task { [weak self] in await self?.keepConnected(mine) }
     }
 
@@ -96,6 +113,35 @@ final class TVLink: Identifiable {
         loop?.cancel()
         loop = nil
         hangUp()
+        box?.stop()
+    }
+
+    private func startBox() {
+        if box?.host != tv.box?.host {
+            box?.stop()
+            box = tv.box.map { BoxLink($0.host, open: open) }
+        }
+        box?.start()
+    }
+
+    /// Saves which box is on this TV, or none.
+    func setBox(_ new: SavedBox?) {
+        tv.box = new
+        findBoxInput()
+        startBox()
+    }
+
+    private func findBoxInput() {
+        guard tv.box != nil, tv.box?.input == nil else { return }
+        tv.box?.input = inputs.first { input in
+            ["virgin", "tivo", "v6"].contains { input.title.lowercased().contains($0) }
+        }?.appID
+    }
+
+    /// The box, if it is connected and it is what the TV is showing.
+    var liveBox: BoxLink? {
+        guard let box, box.connected, isOn, !foreground.isEmpty, foreground == tv.box?.input else { return nil }
+        return box
     }
 
     func restart() {
@@ -215,6 +261,9 @@ final class TVLink: Identifiable {
         state = .on
         follow("com.webos.service.tvpower/power/getPowerState") { [weak self] in self?.readPower($0) }
         follow("audio/getVolume") { [weak self] in self?.readVolume($0) }
+        follow("com.webos.service.apiadapter/audio/getSoundOutput") { [weak self] in
+            if let output = $0["soundOutput"] as? String { self?.soundOutput = output }
+        }
         follow("com.webos.applicationManager/getForegroundAppInfo") { [weak self] in
             if let app = $0["appId"] as? String { self?.foreground = app }
         }
@@ -239,7 +288,9 @@ final class TVLink: Identifiable {
                 return TVInput(id: id, title: item["label"] as? String ?? id, appID: item["appId"] as? String ?? "",
                                connected: item["connected"] as? Bool ?? false)
             }
+            findBoxInput()
         }
+        await readPicture()
         if let info = try? await request("com.webos.service.connectionmanager/getinfo") {
             let macs = ["wiredInfo", "wifiInfo"].compactMap { (info[$0] as? [String: Any])?["macAddress"] as? String }
             if !macs.isEmpty { tv.macs = macs }
@@ -253,6 +304,7 @@ final class TVLink: Identifiable {
         guard !now.isEmpty else { return }
         let resting = ["standby", "suspend", "power off"].contains { now.contains($0) || next.contains($0) }
         state = resting ? .standby : .on
+        screenOff = now.contains("screen off")
         if !resting { wakingUntil = .distantPast }
     }
 
@@ -305,7 +357,15 @@ final class TVLink: Identifiable {
         main?.send(Self.text(["id": "tell\(nextID)", "type": "request", "uri": "ssap://\(uri)", "payload": payload]))
     }
 
-    func press(_ button: String) { key("type:button\nname:\(button)\n\n") }
+    func press(_ button: String) {
+        if let live = liveBox, let code = BoxLink.code(for: button, arrows: tv.box?.arrows == true) {
+            live.press(code)
+        } else {
+            pressOnTV(button)
+        }
+    }
+
+    private func pressOnTV(_ button: String) { key("type:button\nname:\(button)\n\n") }
     func move(_ x: Int, _ y: Int) { pointer?.send("type:move\ndx:\(x)\ndy:\(y)\ndown:0\n\n") }
     func scroll(_ y: Int) { pointer?.send("type:scroll\ndx:0\ndy:\(y)\n\n") }
     func click() { key("type:click\n\n") }
@@ -341,6 +401,76 @@ final class TVLink: Identifiable {
     }
 
     func launch(_ app: TVApp) { tell("com.webos.applicationManager/launch", ["id": app.id]) }
+
+    // MARK: Sound, screen and picture
+
+    func setSound(_ output: String) async -> Bool {
+        guard (try? await request("com.webos.service.apiadapter/audio/changeSoundOutput", ["output": output])) != nil else { return false }
+        soundOutput = output
+        return true
+    }
+
+    /// Turns only the picture off. The sound carries on, and any key brings the picture back.
+    func setScreen(off: Bool) async -> Bool {
+        let action = off ? "turnOffScreen" : "turnOnScreen"
+        for service in ["com.webos.service.tvpower/power/", "com.webos.service.tv.power/"] {
+            if (try? await request(service + action, ["standbyMode": "active"])) != nil {
+                screenOff = off
+                return true
+            }
+        }
+        return false
+    }
+
+    func readPicture() async {
+        let reply = try? await request("settings/getSystemSettings", ["category": "picture", "keys": ["pictureMode"]])
+        if let mode = (reply?["settings"] as? [String: Any])?["pictureMode"] as? String { pictureMode = mode }
+    }
+
+    /// TVs give remotes no direct way to change the picture, so if asking fails, go through a message that closes at once.
+    /// Only the TV's own report afterwards counts as success.
+    func setPicture(_ mode: String) async -> Bool {
+        let change: [String: Any] = ["category": "picture", "settings": ["pictureMode": mode]]
+        if (try? await request("settings/setSystemSettings", change)) == nil {
+            let uri = "luna://com.webos.settingsservice/setSystemSettings"
+            let step: [String: Any] = ["uri": uri, "params": change]
+            let alert: [String: Any] = [
+                "message": " ", "buttons": [["label": "", "onClick": uri, "params": change] as [String: Any]],
+                "onclose": step, "onfail": step,
+            ]
+            if let id = try? await request("system.notifications/createAlert", alert)["alertId"] as? String {
+                try? await request("system.notifications/closeAlert", ["alertId": id])
+            }
+        }
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(300))
+            await readPicture()
+            if pictureMode == mode { return true }
+        }
+        pictureLocked = true
+        return false
+    }
+
+    // MARK: Sending things to the TV
+
+    func say(_ message: String) { tell("system.notifications/createToast", ["message": message]) }
+
+    func openYouTube(_ video: String) -> Bool {
+        guard let app = match(TVApp(id: "youtube.leanback.v4", title: "YouTube")) else { return false }
+        let address = "https://www.youtube.com/tv?v=" + video
+        tell("com.webos.applicationManager/launch",
+             ["id": app.id, "contentId": video, "params": ["contentTarget": address, "contentId": video]])
+        return true
+    }
+
+    /// Shows a photo or video from an address on the home network. Falls back to the TV's browser.
+    func open(media: URL, page: URL, type: String, title: String) async {
+        let item: [String: Any] = ["target": media.absoluteString, "title": title, "description": "", "mimeType": type, "iconSrc": "", "loop": false]
+        if (try? await request("media.viewer/open", item)) == nil { open(page: page) }
+    }
+
+    func open(page: URL) { tell("system.launcher/open", ["target": page.absoluteString]) }
+
     func show(_ input: TVInput) { tell("tv/switchInput", ["inputId": input.id]) }
 
     /// The same app can have another id on another TV, so fall back to its name.

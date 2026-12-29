@@ -114,6 +114,56 @@ await until("turning it back on from standby") { two.isOn }
 one.stop(); one.start(); one.press("MUTE")
 await until("reconnects without asking to pair again") { one.isOn && log(2).contains("recognised") }
 await until("a key pressed while reconnecting is not lost") { log(2).last == "button MUTE" }
+
+// Version 1.1
+let speaker = await one.setSound("external_arc"), blue = await one.setSound("bt_soundbar")
+await until("sound output changes, and a refusal is noticed") { speaker && !blue && one.soundOutput == "external_arc" }
+let dark1 = await one.setScreen(off: true), dark2 = await two.setScreen(off: true)
+await until("picture off with sound on, older and newer TVs") { dark1 && dark2 && one.screenOff && two.screenOff && one.isOn }
+_ = await one.setScreen(off: false); _ = await two.setScreen(off: false)
+await until("picture back on") { !one.screenOff && !two.screenOff }
+let game1 = await one.setPicture("game"), game2 = await two.setPicture("game")
+await until("picture mode changes, and a TV that refuses says so") { game1 && one.pictureMode == "game" && !game2 && two.pictureLocked }
+one.say("Dinner's ready")
+await until("message on the TV") { log(2).contains(#"call system.notifications/createToast {"message": "Dinner's ready"}"#) }
+let links = ["https://youtu.be/dQw4w9WgXcQ?si=abc", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=9", "https://m.youtube.com/shorts/dQw4w9WgXcQ"]
+await until("YouTube links are read, other links are not") {
+    links.allSatisfy { TVScene.youTubeVideo(in: $0) == "dQw4w9WgXcQ" } && TVScene.youTubeVideo(in: "https://notyoutube.com/watch?v=dQw4w9WgXcQ") == nil
+}
+let played = one.openYouTube("dQw4w9WgXcQ")
+await until("YouTube link opens in the TV's app") { played && one.showing == "YouTube AdFree" && log(2).contains { $0.contains(#""contentId": "dQw4w9WgXcQ""#) } }
+
+one.setBox(SavedBox(host: "127.0.0.4"))
+await until("Virgin box connects, finds its input and gives its channel") { one.box?.channel == "101" && one.tv.box?.input == "com.webos.app.hdmi3" }
+one.press("CHANNELUP")
+await until("away from the box, channel keys go to the TV") { log(2).last == "button CHANNELUP" }
+one.show(one.inputs[2])
+await until("on the box's input, the box is live") { one.liveBox != nil }
+["1", "0", "8", "GUIDE", "UP", "VOLUMEUP"].forEach(one.press)
+await until("box keys go to the box, the rest to the TV") {
+    let all = log(2).suffix(6)
+    return Set(all) == ["box IRCODE NUM1", "box IRCODE NUM0", "box IRCODE NUM8", "box IRCODE GUIDE", "button UP", "button VOLUMEUP"]
+        && all.filter { $0.hasPrefix("box") } == ["box IRCODE NUM1", "box IRCODE NUM0", "box IRCODE NUM8", "box IRCODE GUIDE"]
+}
+one.setBox(SavedBox(host: "127.0.0.4", input: "com.webos.app.hdmi3", arrows: true))
+one.press("ENTER")
+await until("arrows and OK can go to the box too") { log(2).last == "box IRCODE SELECT" }
+one.box?.tune("999")
+await until("a channel the box lacks says so") { one.box?.problem == "The box doesn't have that channel" }
+
+let jellyfin = TVApp(id: "org.jellyfin.webos", title: "Jellyfin")
+let film = TVScene(name: "Film night", steps: [.init(id: one.id, power: .on, app: jellyfin, volume: 20), .init(id: two.id, power: .off)])
+await until("scene in words") { film.summary { [one.id: "Living Room", two.id: "Bedroom"][$0] } == "Living Room, Jellyfin, volume 20" }
+var problems = await film.run(on: [one, two]) { $0.wake() }
+await until("scene: one TV set up, the other off") { problems.isEmpty && one.showing == "Jellyfin" && one.volume == 20 && two.state == .standby }
+problems = await TVScene(name: "Match", steps: [.init(id: one.id, power: .on, volume: 12, channel: "501"),
+                                                .init(id: two.id, power: .on, input: TVApp(id: "HDMI_1", title: "PS5"))]).run(on: [one, two]) { $0.wake() }
+await until("scene: wakes a TV, picks an input and a box channel") { problems.isEmpty && two.showing == "PS5" && one.box?.channel == "501" }
+problems = await TVScene(name: "Odd", steps: [.init(id: two.id, power: .on, app: TVApp(id: "nope", title: "Nope"))]).run(on: [one, two]) { $0.wake() }
+await until("scene: a missing app is reported") { problems == ["Bedroom doesn't have Nope"] }
+one.setBox(nil)
+await until("box can be removed") { one.box == nil && one.liveBox == nil }
+
 for _ in 0..<5 { one.restart() }
 await until("survives being reopened quickly") { one.isOn }
 print("All passed")

@@ -232,8 +232,14 @@ struct VoiceSheet: View {
         }
         .controlSize(.large).tint(Look.tint)
         .padding(24)
-        .task { await listener.start() }
-        .onDisappear { listener.stop() }
+        .task {
+            hub.pauseVolumeButtons()
+            await listener.start()
+        }
+        .onDisappear {
+            listener.stop()
+            hub.updateVolumeButtons()
+        }
         .presentationDetents([.height(330)])
         .presentationDragIndicator(.visible)
     }
@@ -274,7 +280,12 @@ struct SettingsSheet: View {
                 }
                 Section {
                     Toggle("Vibrate on each press", isOn: $hub.haptics)
+                    Toggle("iPhone volume buttons change the TV", isOn: $hub.volumeButtons)
                     Toggle("Reverse the scroll wheel", isOn: $hub.flipWheel)
+                }
+                Section("Siri") {
+                    Text("Say \u{201C}Turn off Telly\u{201D}, \u{201C}Open Netflix on Telly\u{201D} or \u{201C}Start Bedtime on Telly\u{201D}. For your own words, such as \u{201C}goodnight\u{201D}, make a shortcut in the Shortcuts app.")
+                        .foregroundStyle(Look.quiet)
                 }
                 Section("Turning a TV on") {
                     Text("On the TV, open Settings, then General, then External Devices, and switch on Turn on via Wi-Fi. The name can differ a little between TVs.")
@@ -316,6 +327,7 @@ struct TVSettings: View {
                     .disabled(!HomeNetwork.isHome(host))
                 }
             }
+            BoxSection(link: link)
             Section {
                 Button("Pair again") {
                     link.tv.key = nil

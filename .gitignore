@@ -1,5 +1,6 @@
 ios/*.xcodeproj
 ios/Info.plist
+ios/WidgetInfo.plist
 ios/build
 ios/sim
 out

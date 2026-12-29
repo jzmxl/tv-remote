@@ -4,28 +4,38 @@ import SwiftUI
 @MainActor
 @Observable
 final class Hub {
+    static let shared = Hub()
+
     private(set) var links: [TVLink] = []
     private(set) var chosen: Set<String> = []
     var shortcuts: [TVApp] { didSet { store(shortcuts, "shortcuts") } }
     var haptics: Bool { didSet { UserDefaults.standard.set(haptics, forKey: "haptics") } }
+    private(set) var scenes: [TVScene] = []
+    private(set) var running: String?
+    /// The iPhone's volume buttons change the TV's volume.
+    var volumeButtons: Bool { didSet { UserDefaults.standard.set(volumeButtons, forKey: "volumeButtons"); updateVolumeButtons() } }
     var flipWheel: Bool { didSet { UserDefaults.standard.set(flipWheel, forKey: "flipWheel") } }
     /// A short message shown above the remote for a few seconds.
     private(set) var note = ""
 
     @ObservationIgnored private var noteTask: Task<Void, Never>?
     @ObservationIgnored private let testing: Bool
+    @ObservationIgnored private let buttons = VolumeButtons()
+    @ObservationIgnored private var inFront = false
+    @ObservationIgnored private var busy = 0
 
     static let usualShortcuts = [
         TVApp(id: "netflix", title: "Netflix"), TVApp(id: "amazon", title: "Prime Video"),
         TVApp(id: "youtube.leanback.v4", title: "YouTube"), TVApp(id: "org.jellyfin.webos", title: "Jellyfin"),
     ]
 
-    init() {
+    private init() {
         let store = UserDefaults.standard
         func read<T: Decodable>(_ key: String) -> T? { store.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
         shortcuts = read("shortcuts") ?? Self.usualShortcuts
         haptics = store.object(forKey: "haptics") as? Bool ?? true
         flipWheel = store.bool(forKey: "flipWheel")
+        volumeButtons = store.object(forKey: "volumeButtons") as? Bool ?? true
         if let hosts = store.string(forKey: "testTVs") {
             // Used by the build to try the app against pretend TVs.
             testing = true
@@ -38,6 +48,7 @@ final class Hub {
             chosen = Set(store.stringArray(forKey: "chosen") ?? []).intersection(links.map(\.id))
         }
         if chosen.isEmpty, let first = links.first { chosen = [first.id] }
+        if !testing, let saved: [TVScene] = read("scenes") { scenes = saved } else { addFirstScenes() }
     }
 
     private func store<T: Encodable>(_ value: T, _ key: String) {
@@ -46,7 +57,7 @@ final class Hub {
     }
 
     private func makeLink(_ tv: SavedTV) -> TVLink {
-        let link = TVLink(tv, open: WebWire.open)
+        let link = TVLink(tv, open: Wires.open)
         link.saved = { [weak self] _ in self?.saveTVs() }
         return link
     }
@@ -60,8 +71,31 @@ final class Hub {
 
     var active: [TVLink] { links.filter { chosen.contains($0.id) } }
 
-    func connect() { links.forEach { $0.start() } }
-    func disconnect() { links.forEach { $0.stop() } }
+    func connect() {
+        inFront = true
+        links.forEach { $0.start() }
+        updateVolumeButtons()
+    }
+
+    func disconnect() {
+        inFront = false
+        updateVolumeButtons()
+        links.forEach { $0.stop() }
+        // Siri asks for these while the TVs aren't connected.
+        store(knownApps, "knownApps")
+        TVShortcuts.updateAppShortcutParameters()
+    }
+
+    func updateVolumeButtons() {
+        if inFront && volumeButtons && !links.isEmpty {
+            buttons.start { [weak self] up in self?.press(up ? "VOLUMEUP" : "VOLUMEDOWN") }
+        } else {
+            buttons.stop()
+        }
+    }
+
+    /// The microphone needs the phone's sound to itself for a moment.
+    func pauseVolumeButtons() { buttons.stop() }
 
     /// Adds a TV to the ones being controlled, or takes it away. One always stays chosen.
     func toggle(_ link: TVLink) {
@@ -81,6 +115,8 @@ final class Hub {
         links.append(link)
         if links.count == 1 { chosen = [link.id] }
         saveTVs()
+        if scenes.isEmpty { addFirstScenes() }
+        updateVolumeButtons()
         link.start()
     }
 
@@ -117,7 +153,7 @@ final class Hub {
         say(on.isEmpty ? "All TVs are already off" : "Turned off " + on.map(\.tv.name).formatted(.list(type: .and)))
     }
 
-    private func wake(_ link: TVLink) {
+    func wake(_ link: TVLink) {
         guard !link.tv.macs.isEmpty else {
             return say("Turn \(link.tv.name) on by hand once, so the app can learn how to wake it")
         }
@@ -163,6 +199,7 @@ final class Hub {
 
     var status: String {
         let on = active.filter(\.isOn)
+        if active.count == 1, let channel = active[0].liveBox?.channel, !channel.isEmpty { return "Channel \(channel)" }
         if active.count > 1 { return on.count == active.count ? "\(active.count) TVs" : "\(on.count) of \(active.count) TVs on" }
         guard let link = active.first else { return "" }
         switch link.state {
@@ -171,6 +208,158 @@ final class Hub {
         case .connecting: return "Connecting"
         case .pairing: return "Waiting for the TV"
         case .refused: return "Not allowed yet"
+        }
+    }
+
+    /// Every app seen on any TV, for Siri.
+    var knownApps: [TVApp] {
+        var seen = Set<String>()
+        let saved = UserDefaults.standard.data(forKey: "knownApps").flatMap { try? JSONDecoder().decode([TVApp].self, from: $0) } ?? []
+        return (shortcuts + links.flatMap(\.apps) + saved).filter { seen.insert($0.title.lowercased()).inserted }
+    }
+
+    // MARK: Scenes
+
+    private func addFirstScenes() {
+        guard let first = links.first else { return }
+        scenes = [
+            TVScene(name: "Film night", steps: [.init(id: first.id, power: .on, app: Self.usualShortcuts[3], volume: 20)]),
+            TVScene(name: "Bedtime", steps: links.map { .init(id: $0.id, power: .off) }),
+        ]
+    }
+
+    func save(_ scene: TVScene) {
+        if let index = scenes.firstIndex(where: { $0.id == scene.id }) { scenes[index] = scene } else { scenes.append(scene) }
+        store(scenes, "scenes")
+        TVShortcuts.updateAppShortcutParameters()
+    }
+
+    func delete(_ scene: TVScene) {
+        scenes.removeAll { $0.id == scene.id }
+        store(scenes, "scenes")
+        TVShortcuts.updateAppShortcutParameters()
+    }
+
+    func summary(_ scene: TVScene) -> String { scene.summary { id in links.first { $0.id == id }?.tv.name } }
+
+    @discardableResult
+    func run(_ scene: TVScene) async -> [String] {
+        running = scene.id
+        let problems = await scene.run(on: links) { [weak self] in self?.wake($0) }
+        if running == scene.id { running = nil }
+        if !problems.isEmpty { say(problems.joined(separator: ". ")) }
+        return problems
+    }
+
+    // MARK: Sending things
+
+    func sendMessage(_ text: String) {
+        active.filter(\.isOn).forEach { $0.say(text) }
+        send { _ in }
+    }
+
+    func openYouTube(_ video: String) {
+        for link in active where link.isOn && !link.openYouTube(video) { say("\(link.tv.name) doesn't have YouTube") }
+        send { _ in }
+    }
+
+    func share(_ item: MediaServer.Item, inBrowser: Bool = false) async {
+        let on = active.filter(\.isOn)
+        guard !on.isEmpty else { return send { _ in } }
+        guard let place = await MediaServer.shared.share(item) else { return say("Connect this iPhone to your Wi-Fi first") }
+        for link in on {
+            if inBrowser { link.open(page: place.page) } else { await link.open(media: place.media, page: place.page, type: item.type, title: "Photo") }
+        }
+    }
+
+    // MARK: Siri, Shortcuts, widgets and Control Centre
+
+    /// Does one thing, connecting first if the app isn't open, and says what happened.
+    func perform(_ command: TVCommand) async throws -> String {
+        guard !links.isEmpty else { throw TVProblem(text: "Add a TV in TV Remote first") }
+        busy += 1
+        links.forEach { $0.start() }
+        let result: Result<String, Error>
+        do { result = .success(try await carryOut(command)) } catch { result = .failure(error) }
+        // Give the last command time to leave the phone.
+        if !inFront { try? await Task.sleep(for: .milliseconds(500)) }
+        busy -= 1
+        if !inFront && busy == 0 { links.forEach { $0.stop() } }
+        return try result.get()
+    }
+
+    private func carryOut(_ command: TVCommand) async throws -> String {
+        func names(_ some: [TVLink]) -> String { some.map(\.tv.name).formatted(.list(type: .and)) }
+        func find(_ which: String?) throws -> [TVLink] {
+            guard let which else { return active }
+            guard let link = links.first(where: { $0.id == which || $0.tv.name.caseInsensitiveCompare(which) == .orderedSame }) else {
+                throw TVProblem(text: "There's no TV called \(which)")
+            }
+            return [link]
+        }
+        func ready(_ some: [TVLink]) async -> [TVLink] {
+            _ = await TVScene.wait(5) { some.allSatisfy { $0.isOn || $0.state == .standby || $0.state == .refused } }
+            return some.filter(\.isOn)
+        }
+        func on(_ which: String?) async throws -> [TVLink] {
+            let some = try find(which), able = await ready(some)
+            if able.isEmpty { throw TVProblem(text: names(some) + (some.count == 1 ? " is off" : " are off")) }
+            return able
+        }
+        func turnOn(_ some: [TVLink]) async throws -> String {
+            some.forEach(wake)
+            guard await TVScene.wait(20, until: { some.allSatisfy(\.isOn) }) else {
+                throw TVProblem(text: names(some.filter { !$0.isOn }) + " didn't turn on")
+            }
+            return "Turned on " + names(some)
+        }
+
+        switch command {
+        case .allOff:
+            let some = await ready(links)
+            some.forEach { $0.turnOff() }
+            return some.isEmpty ? "All TVs are already off" : "Turned off " + names(some)
+        case .turnOff(let which):
+            let some = try await on(which)
+            some.forEach { $0.turnOff() }
+            return "Turned off " + names(some)
+        case .turnOn(let which):
+            let some = try find(which)
+            if await ready(some).count == some.count { return names(some) + " is already on" }
+            return try await turnOn(some)
+        case .togglePower(let which):
+            let some = try find(which), able = await ready(some)
+            if able.isEmpty { return try await turnOn(some) }
+            able.forEach { $0.turnOff() }
+            return "Turned off " + names(able)
+        case .mute(let which):
+            let some = try await on(which)
+            _ = await TVScene.wait(2) { some.allSatisfy { $0.volume != nil } }
+            let quiet = some.contains { !$0.muted }
+            some.forEach { $0.setMuted(quiet) }
+            return (quiet ? "Muted " : "Unmuted ") + names(some)
+        case .volume(let level, let which):
+            let some = try await on(which)
+            some.forEach { $0.setVolume(min(max(level, 0), 100)) }
+            return "Volume \(level) on " + names(some)
+        case .step(let amount, let which):
+            let some = try await on(which)
+            for link in some { for _ in 0..<abs(amount) { link.press(amount > 0 ? "VOLUMEUP" : "VOLUMEDOWN") } }
+            return "Changed the volume on " + names(some)
+        case .open(let app, let which):
+            let some = try find(which)
+            let scene = TVScene(name: app.title, steps: some.map { .init(id: $0.id, power: .on, app: TVApp(id: app.id, title: app.title)) })
+            let problems = await run(scene)
+            if !problems.isEmpty { throw TVProblem(text: problems.joined(separator: ". ")) }
+            return "Opened \(app.title) on " + names(some)
+        case .scene(let name):
+            guard let scene = scenes.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                throw TVProblem(text: "There's no scene called \(name)")
+            }
+            _ = await ready(links.filter { link in scene.steps.contains { $0.id == link.id && $0.power != .leave } })
+            let problems = await run(scene)
+            if !problems.isEmpty { throw TVProblem(text: problems.joined(separator: ". ")) }
+            return "\(scene.name) is ready"
         }
     }
 

@@ -3,8 +3,23 @@ import asyncio, json, ssl, sys
 import websockets
 
 
+async def plain(host, port):
+    reader, writer = await asyncio.open_connection(host, port)
+    print(json.dumps("open"), flush=True)
+
+    async def out():
+        loop = asyncio.get_running_loop()
+        while line := await loop.run_in_executor(None, sys.stdin.readline):
+            writer.write(json.loads("[" + line + "]")[0].encode())
+
+    sender = asyncio.create_task(out())
+    while line := await reader.readuntil(b"\r"):
+        print(json.dumps(line.decode().strip()), flush=True)
+
+
 async def main():
     url = sys.argv[1]
+    if url.startswith("tcp"): return await plain(*url[6:].split(":"))
     tls = None
     if url.startswith("wss"):
         tls = ssl.create_default_context()

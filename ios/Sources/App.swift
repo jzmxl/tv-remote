@@ -2,8 +2,15 @@ import SwiftUI
 
 @main
 struct TVRemoteApp: App {
-    @State private var hub = Hub()
+    @State private var hub: Hub
     @Environment(\.scenePhase) private var phase
+
+    init() {
+        // This also runs when iOS starts the app in the background for Siri or a widget.
+        let hub = Hub.shared
+        _hub = State(initialValue: hub)
+        Remote.perform = { try await hub.perform($0) }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -17,14 +24,16 @@ struct TVRemoteApp: App {
 }
 
 enum Sheet: String, Identifiable {
-    case apps, more, voice, keyboard, settings
+    case apps, more, voice, keyboard, settings, message, youtube, photos
     var id: String { rawValue }
 }
+
+enum Page { case remote, touchpad, quick }
 
 struct Root: View {
     @Environment(Hub.self) private var hub
     @State private var sheet: Sheet?
-    @State private var touchpad = false
+    @State private var page = Page.remote
 
     var body: some View {
         ZStack {
@@ -44,6 +53,9 @@ struct Root: View {
                 case .voice: VoiceSheet()
                 case .keyboard: KeyboardSheet()
                 case .settings: SettingsSheet()
+                case .message: MessageSheet()
+                case .youtube: YouTubeSheet()
+                case .photos: PhotosSheet()
                 }
             }
             .environment(hub).preferredColorScheme(.dark)
@@ -52,12 +64,13 @@ struct Root: View {
             // Lets the build open a screen and press keys by itself, once the TVs are connected.
             let start = UserDefaults.standard
             let screen = start.string(forKey: "testScreen"), keys = start.string(forKey: "testKeys")
-            guard screen != nil || keys != nil else { return }
+            guard screen != nil || keys != nil || start.bool(forKey: "testCommands") else { return }
             for _ in 0..<120 where !hub.links.allSatisfy(\.isOn) || hub.apps.isEmpty {
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            touchpad = screen == "touchpad"
+            page = screen == "touchpad" ? .touchpad : screen == "quick" ? .quick : .remote
             sheet = screen.flatMap(Sheet.init(rawValue:))
+            if start.bool(forKey: "testCommands") { await tryCommands() }
             for key in (keys ?? "").split(separator: ",") {
                 hub.press(String(key))
                 try? await Task.sleep(for: .milliseconds(200))
@@ -65,14 +78,34 @@ struct Root: View {
         }
     }
 
+    /// Used by the build: the commands that Siri and the widgets send, and a photo.
+    private func tryCommands() async {
+        let all: [TVCommand] = [.volume(15, "bedroom"), .step(2, "Living Room"), .open(TVAppName(id: "netflix", title: "Netflix"), "Bedroom"),
+                                .mute(nil), .scene("film night"), .turnOff("Bedroom")]
+        for command in all { print("said:", (try? await hub.perform(command)) ?? "failed") }
+        if let box = UserDefaults.standard.string(forKey: "testBox"), let first = hub.links.first {
+            first.setBox(SavedBox(host: box, input: first.inputs.last?.appID))
+            if let input = first.inputs.last { first.show(input) }
+            _ = await TVScene.wait(10) { first.liveBox?.channel.isEmpty == false }
+            first.press("5")
+        }
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 450)).pngData { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 450))
+        }
+        if let photo = await SharedMedia.photo(picture) { await hub.share(photo.item) }
+        hub.sendMessage("All done")
+    }
+
     private var remote: some View {
         VStack(spacing: 10) {
-            chooser
+            if page != .quick { Chooser { sheet = .settings }.padding(.horizontal, 16) }
             ForEach(hub.active.filter { $0.state == .pairing || $0.state == .refused }) { PairingNote(link: $0) }
             GeometryReader { space in
-                if touchpad {
-                    Touchpad()
-                } else {
+                switch page {
+                case .touchpad: Touchpad()
+                case .quick: QuickView(sheet: $sheet)
+                case .remote:
                     let scale = min(space.size.width / (Handset.size.width + 24), space.size.height / Handset.size.height)
                     Handset(sheet: $sheet)
                         .scaleEffect(scale)
@@ -88,12 +121,49 @@ struct Root: View {
                 }
             }
             .animation(.snappy, value: hub.note)
+            .onChange(of: hub.links.compactMap(\.box?.problem).first { !$0.isEmpty }) { _, problem in
+                if let problem { hub.say(problem) }
+            }
             bar
         }
         .padding(.top, 6)
     }
 
-    private var chooser: some View {
+    private var bar: some View {
+        HStack(spacing: 6) {
+            tab("Remote", "av.remote", on: page == .remote) { page = .remote }
+            tab("Touchpad", "hand.draw", on: page == .touchpad) { page = .touchpad }
+            tab("Keyboard", "keyboard", on: false, dot: hub.active.contains(where: \.wantsText)) { sheet = .keyboard }
+            tab("Apps", "square.grid.2x2", on: false) { sheet = .apps }
+            tab("Quick", "bolt.fill", on: page == .quick) { page = .quick }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func tab(_ name: String, _ symbol: String, on: Bool, dot: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button {
+            hub.buzz(.light)
+            action()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(height: 23)
+                    .overlay(alignment: .topTrailing) {
+                        // The TV is waiting for text.
+                        if dot { Circle().fill(Look.red).frame(width: 9, height: 9).offset(x: 6, y: -1) }
+                    }
+                Text(name).font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(on ? Look.tint : Look.quiet).frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
+        }
+    }
+}
+
+/// Which TVs the keys go to.
+struct Chooser: View {
+    @Environment(Hub.self) private var hub
+    var settings: (() -> Void)?
+
+    var body: some View {
         HStack(spacing: 8) {
             ForEach(hub.links) { link in
                 let on = hub.chosen.contains(link.id)
@@ -113,38 +183,12 @@ struct Root: View {
                 .accessibilityLabel(link.tv.name)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            Button { sheet = .settings } label: {
-                Symbol(name: "slider.horizontal.3", size: 18).frame(width: 46, height: 46).background(Circle().fill(Color(white: 0.20)))
+            if let settings {
+                Button(action: settings) {
+                    Symbol(name: "slider.horizontal.3", size: 18).frame(width: 46, height: 46).background(Circle().fill(Color(white: 0.20)))
+                }
+                .accessibilityLabel("App settings")
             }
-            .accessibilityLabel("App settings")
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private var bar: some View {
-        HStack(spacing: 6) {
-            tab("Remote", "av.remote", on: !touchpad) { touchpad = false }
-            tab("Touchpad", "hand.draw", on: touchpad) { touchpad = true }
-            tab("Keyboard", "keyboard", on: false, dot: hub.active.contains(where: \.wantsText)) { sheet = .keyboard }
-            tab("Apps", "square.grid.2x2", on: false) { sheet = .apps }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    private func tab(_ name: String, _ symbol: String, on: Bool, dot: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button {
-            hub.buzz(.light)
-            action()
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(height: 23)
-                    .overlay(alignment: .topTrailing) {
-                        // The TV is waiting for text.
-                        if dot { Circle().fill(Look.red).frame(width: 9, height: 9).offset(x: 6, y: -1) }
-                    }
-                Text(name).font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(on ? Look.tint : Look.quiet).frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
         }
     }
 }
