@@ -35,7 +35,7 @@ async def refresh(request):
 
 @web.middleware
 async def check(request, handler):
-    if "authorization" not in request.path and "mqtt" != request.path[1:] and "config-service" not in request.path:
+    if "authorization" not in request.path and "mqtt" != request.path[1:] and "config-service" not in request.path and request.path != "/page":
         if request.cookies.get("ACCESSTOKEN") != access:
             return web.json_response({}, status=401)
     return await handler(request)
@@ -130,6 +130,12 @@ async def mqtt(request):
     return ws
 
 
+async def page(_):
+    """Stands in for Virgin's web page: signing in leaves the token in the page's storage."""
+    return web.Response(content_type="text/html", text="""<meta name=viewport content="width=device-width"><h1>Pretend Virgin</h1>
+        <button style="font-size:24px" onclick="localStorage.setItem('flutter._WEB_SECURE_STORAGE_refreshToken', JSON.stringify('first'))">Sign in here</button>""")
+
+
 app = web.Application(middlewares=[check])
 app.router.add_post("/auth-service/v1/authorization/refresh", refresh)
 app.router.add_get("/auth-service/v1/mqtt/token", lambda r: web.json_response({"token": "mqtt-" + access}))
@@ -137,4 +143,5 @@ app.router.add_get("/gb/en/config-service/conf/web/backoffice.json", config)
 app.router.add_get("/people/v1/customer/{id}", customer)
 app.router.add_get("/linear/v2/channels", channels)
 app.router.add_get("/mqtt", mqtt)
+app.router.add_get("/page", page)
 web.run_app(app, host=host, port=8360, print=None)

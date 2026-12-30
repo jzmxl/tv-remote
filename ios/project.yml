@@ -1,7 +1,7 @@
 name: TVRemote
 options: { bundleIdPrefix: uk.co.jzmxl, deploymentTarget: { iOS: "18.0" } }
 settings:
-  base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", MARKETING_VERSION: "1.2", CURRENT_PROJECT_VERSION: "1", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
+  base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", MARKETING_VERSION: "1.2.1", CURRENT_PROJECT_VERSION: "1", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
 targets:
   TVRemote:
     type: application
@@ -37,3 +37,13 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+  TVRemoteTaps:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Taps]
+    dependencies: [{ target: TVRemote }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: uk.co.jzmxl.tvremote.taps, GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: TVRemote, ASSETCATALOG_COMPILER_APPICON_NAME: "" } }
+schemes:
+  TVRemote:
+    build: { targets: { TVRemote: all, TVRemoteTaps: [test] } }
+    test: { targets: [TVRemoteTaps] }

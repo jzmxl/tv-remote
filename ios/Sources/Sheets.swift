@@ -315,6 +315,7 @@ struct TVSettings: View {
     let link: TVLink
     @State private var host = ""
     @State private var removing = false
+    @State private var signingIn = false
 
     var body: some View {
         @Bindable var link = link
@@ -330,7 +331,7 @@ struct TVSettings: View {
                     .disabled(!HomeNetwork.isHome(host))
                 }
             }
-            VirginSection(link: link)
+            VirginSection(link: link, signingIn: $signingIn)
             Section {
                 Button("Pair again") {
                     link.tv.key = nil
@@ -341,6 +342,7 @@ struct TVSettings: View {
         }
         .navigationTitle(link.tv.name)
         .onAppear { host = link.tv.host }
+        .navigationDestination(isPresented: $signingIn) { VirginSignIn() }
         .confirmationDialog("Remove \(link.tv.name)?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 hub.remove(link)

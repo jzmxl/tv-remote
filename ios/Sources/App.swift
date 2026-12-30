@@ -56,7 +56,7 @@ struct Root: View {
                 case .message: MessageSheet()
                 case .youtube: YouTubeSheet()
                 case .photos: PhotosSheet()
-                case .virgin: VirginSignIn()
+                case .virgin: NavigationStack { VirginSignIn() }
                 }
             }
             .environment(hub).preferredColorScheme(.dark)

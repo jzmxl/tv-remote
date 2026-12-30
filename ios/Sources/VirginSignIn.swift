@@ -51,27 +51,24 @@ struct VirginSignIn: View {
     @State private var desktop = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if sent { progress } else {
-                    VStack(spacing: 0) {
-                        Text("This is Virgin's own page. Tap Sign in and use your My Virgin Media details. The app doesn't read your password.")
-                            .font(.system(size: 15)).foregroundStyle(Look.quiet).padding(.horizontal, 20).padding(.vertical, 12)
-                        VirginPage(desktop: desktop) { token in
-                            sent = true
-                            hub.virgin.signIn(token: token)
-                        }
-                        .id(desktop)
+        Group {
+            if sent { progress } else {
+                VStack(spacing: 0) {
+                    Text("This is Virgin's own page. Tap Sign in and use your My Virgin Media details. The app doesn't read your password.")
+                        .font(.system(size: 15)).foregroundStyle(Look.quiet).padding(.horizontal, 20).padding(.vertical, 12)
+                    VirginPage(desktop: desktop) { token in
+                        sent = true
+                        hub.virgin.signIn(token: token)
                     }
+                    .id(desktop)
                 }
             }
-            .navigationTitle("Virgin TV").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                if !sent {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(desktop ? "Phone page" : "Full page") { desktop.toggle() }
-                    }
+        }
+        .navigationTitle("Virgin TV").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !sent {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(desktop ? "Phone page" : "Full page") { desktop.toggle() }
                 }
             }
         }
@@ -104,6 +101,10 @@ struct VirginSignIn: View {
 
 /// Shows Virgin's page and watches for the token that it stores once someone has signed in.
 struct VirginPage: UIViewRepresentable {
+    /// The build's own test signs in to a pretend page.
+    private static let address = UserDefaults.standard.string(forKey: "testVirgin").flatMap { URL(string: $0 + "/page") }
+        ?? URL(string: "https://virgintvgo.virginmedia.com/")!
+
     let desktop: Bool
     let found: (String) -> Void
 
@@ -119,8 +120,8 @@ struct VirginPage: UIViewRepresentable {
         page.uiDelegate = context.coordinator
         page.isOpaque = false
         page.backgroundColor = .clear
-        page.load(URLRequest(url: URL(string: "https://virgintvgo.virginmedia.com/")!))
-        context.coordinator.watch(page)
+        page.load(URLRequest(url: Self.address))
+        context.coordinator.watch(page, at: Self.address.host())
         return page
     }
 
@@ -134,12 +135,12 @@ struct VirginPage: UIViewRepresentable {
 
         init(_ found: @escaping (String) -> Void) { self.found = found }
 
-        func watch(_ page: WKWebView) {
+        func watch(_ page: WKWebView, at home: String?) {
             task = Task { [weak self, weak page] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(700))
                     guard let page else { return }
-                    guard page.url?.host() == "virgintvgo.virginmedia.com" else { continue }
+                    guard let host = page.url?.host(), host == home else { continue }
                     let stored = try? await page.evaluateJavaScript("localStorage.getItem('flutter._WEB_SECURE_STORAGE_refreshToken') || ''") as? String
                     guard let stored, let token = VirginAccount.token(from: stored) else { continue }
                     // Leave the page at once, without signing out, because signing out cancels the token.
@@ -165,7 +166,8 @@ struct VirginPage: UIViewRepresentable {
 struct VirginSection: View {
     @Environment(Hub.self) private var hub
     let link: TVLink
-    @State private var signingIn = false
+    /// The page is opened by the screen around this section. A list section can't open anything reliably itself.
+    @Binding var signingIn: Bool
 
     var body: some View {
         Section {
@@ -199,7 +201,6 @@ struct VirginSection: View {
                     ? "Virgin has ended the last sign-in. Sign in again to use the box."
                     : "A TV 360 box can only be reached through your Virgin account. You sign in on Virgin's own page, once.")
         }
-        .sheet(isPresented: $signingIn) { VirginSignIn().environment(hub).preferredColorScheme(.dark) }
     }
 
     private var status: String {
