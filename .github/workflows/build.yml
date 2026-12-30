@@ -2,12 +2,13 @@ name: Build iPhone app
 on:
   push: { branches: [main] }
   workflow_dispatch:
-    inputs: { runner: { default: macos-15 } }
+    inputs: { runner: { default: macos-15-intel } }
 permissions: { contents: write }
+concurrency: { group: build, cancel-in-progress: true }
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 70
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen

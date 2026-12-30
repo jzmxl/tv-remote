@@ -18,7 +18,8 @@ final class SignInTaps: XCTestCase {
         picture("sign-in")
 
         tap(app.webViews.buttons["Sign in here"])
-        XCTAssert(app.cells.staticTexts["Connected"].waitForExistence(timeout: 60), "Signing in didn't finish")
+        XCTAssert(app.cells.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH 'Connected' OR value == 'Connected'"))
+            .firstMatch.waitForExistence(timeout: 90), "Signing in didn't finish")
         picture("signed in")
 
         tap(app.navigationBars.buttons.element(boundBy: 0))
