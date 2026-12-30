@@ -174,19 +174,14 @@ struct VirginSection: View {
             if hub.virgin.signedIn {
                 LabeledContent("Virgin", value: status)
                 Picker("Box", selection: Binding { link.tv.virgin?.id ?? "" } set: { new in
-                    link.tv.virgin = new.isEmpty ? nil : SavedBox(id: new, input: link.tv.virgin?.input ?? link.virginInput?.appID, arrows: link.tv.virgin?.arrows ?? true)
+                    link.tv.virgin = new.isEmpty ? nil : SavedBox(id: new, input: link.tv.virgin?.input ?? link.input(named: "virgin")?.appID, arrows: link.tv.virgin?.arrows ?? true)
                 }) {
                     Text("None on this TV").tag("")
                     ForEach(hub.virgin.boxes) { Text($0.name).tag($0.id) }
                     if let saved = link.tv.virgin?.id, hub.virgin.box(saved) == nil { Text("Saved box").tag(saved) }
                 }
                 if let set = link.tv.virgin {
-                    Picker("Plugged into", selection: Binding { set.input ?? "" } set: { link.tv.virgin?.input = $0.isEmpty ? nil : $0 }) {
-                        Text("Choose").tag("")
-                        ForEach(link.inputs) { Text($0.title).tag($0.appID) }
-                        if let input = set.input, !link.inputs.contains(where: { $0.appID == input }) { Text("Saved input").tag(input) }
-                    }
-                    Toggle("Send arrows and OK to the box", isOn: Binding { set.arrows } set: { link.tv.virgin?.arrows = $0 })
+                    BoxOnTV(link: link, set: Binding { link.tv.virgin ?? set } set: { link.tv.virgin = $0 })
                 }
                 Button("Sign out of Virgin", role: .destructive) { hub.virgin.signOut() }
             } else {

@@ -112,6 +112,73 @@ final class WebWire: NSObject, Wire, URLSessionWebSocketDelegate, @unchecked Sen
     }
 }
 
+/// A plain connection, which is what a Sky Q box takes its keys through.
+final class PlainWire: Wire, @unchecked Sendable {
+    private let link: NWConnection
+    private let lock = NSLock()
+    private var opening: CheckedContinuation<Void, Error>?
+
+    /// Opens whichever kind the address asks for.
+    static func open(_ url: URL) async throws -> any Wire {
+        guard url.scheme == "tcp" else { return try await WebWire.open(url) }
+        guard let host = url.host(), let port = url.port.flatMap({ NWEndpoint.Port(rawValue: UInt16($0)) }) else { throw LinkError.badReply }
+        let wire = PlainWire(NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp))
+        do {
+            try await wire.connect()
+        } catch {
+            wire.close()
+            throw error
+        }
+        return wire
+    }
+
+    private init(_ link: NWConnection) { self.link = link }
+
+    private func connect() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            lock.withLock { opening = done }
+            link.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready: self?.opened(.success(()))
+                case .failed(let error), .waiting(let error): self?.opened(.failure(error))
+                case .cancelled: self?.opened(.failure(LinkError.closed))
+                default: break
+                }
+            }
+            link.start(queue: .global(qos: .userInitiated))
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in self?.opened(.failure(LinkError.timedOut)) }
+        }
+    }
+
+    private func opened(_ result: Result<Void, Error>) {
+        let waiting = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+            defer { opening = nil }
+            return opening
+        }
+        waiting?.resume(with: result)
+    }
+
+    func send(_ text: String) { send(Data(text.utf8)) }
+    func receive() async throws -> String { String(decoding: try await receiveData(), as: UTF8.self) }
+
+    func send(_ data: Data) {
+        link.send(content: data, completion: .contentProcessed { [weak self] error in
+            if error != nil { self?.close() }
+        })
+    }
+
+    func receiveData() async throws -> Data {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Data, Error>) in
+            link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, error in
+                if let data, !data.isEmpty { done.resume(returning: data) } else { done.resume(throwing: error ?? LinkError.closed) }
+            }
+        }
+    }
+
+    func ping() {}
+    func close() { link.cancel() }
+}
+
 enum HomeNetwork {
     static func isHome(_ host: String) -> Bool {
         let parts = host.split(separator: ".").compactMap { Int($0) }
@@ -191,6 +258,16 @@ enum TVFinder {
             var found: [FoundTV] = []
             for await tv in group { if let tv { found.append(tv) } }
             return found.sorted { $0.name < $1.name }
+        }
+    }
+
+    static func findSky() async -> [SkyLink.Found] {
+        let hosts = await answering([49160, 9006])
+        return await withTaskGroup(of: SkyLink.Found?.self) { group in
+            for host in hosts { group.addTask { await SkyLink.identify(host) } }
+            var found: [SkyLink.Found] = []
+            for await box in group { if let box { found.append(box) } }
+            return found.sorted { ($0.works ? 0 : 1, $0.name, $0.host) < ($1.works ? 0 : 1, $1.name, $1.host) }
         }
     }
 

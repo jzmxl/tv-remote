@@ -126,6 +126,9 @@ struct Root: View {
                 }
             }
             .animation(.snappy, value: hub.note)
+            .onChange(of: hub.active.reduce(0) { $0 + ($1.sky?.missed ?? 0) }) { old, now in
+                if now > old { hub.say("The Sky box didn't answer") }
+            }
             .onChange(of: hub.virgin.boxes.count + hub.links.reduce(0) { $0 + $1.inputs.count }) { hub.assignBox() }
             bar
         }

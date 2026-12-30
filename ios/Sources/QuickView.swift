@@ -223,7 +223,7 @@ struct SceneEditor: View {
     @State var scene: TVScene
 
     /// What a TV should open. Only one of these can be chosen.
-    private enum Opens: Hashable { case nothing, channel, app(TVApp), input(TVApp) }
+    private enum Opens: Hashable { case nothing, channel, skyChannel, app(TVApp), input(TVApp) }
 
     var body: some View {
         NavigationStack {
@@ -264,6 +264,7 @@ struct SceneEditor: View {
                 Picker("Open", selection: opens(step)) {
                     Text("Nothing").tag(Opens.nothing)
                     if link.tv.virgin != nil { Text("A Virgin channel").tag(Opens.channel) }
+                    if link.tv.sky != nil { Text("A Sky channel").tag(Opens.skyChannel) }
                     ForEach(inputs(link, step.wrappedValue)) { Text($0.title).tag(Opens.input($0)) }
                     ForEach(apps(link, step.wrappedValue)) { Text($0.title).tag(Opens.app($0)) }
                 }
@@ -295,16 +296,17 @@ struct SceneEditor: View {
     private func opens(_ step: Binding<TVScene.Step>) -> Binding<Opens> {
         Binding {
             let now = step.wrappedValue
-            if now.channel != nil { return .channel }
+            if now.channel != nil { return now.sky == true ? .skyChannel : .channel }
             if let app = now.app { return .app(app) }
             if let input = now.input { return .input(input) }
             return .nothing
         } set: { choice in
             var new = step.wrappedValue
-            (new.app, new.input, new.channel) = (nil, nil, nil)
+            (new.app, new.input, new.channel, new.sky) = (nil, nil, nil, nil)
             switch choice {
             case .nothing: break
             case .channel: new.channel = ""
+            case .skyChannel: (new.channel, new.sky) = ("", true)
             case .app(let app): new.app = app
             case .input(let input): new.input = input
             }

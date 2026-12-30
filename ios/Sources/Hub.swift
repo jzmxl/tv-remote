@@ -63,7 +63,7 @@ final class Hub {
     }
 
     private func makeLink(_ tv: SavedTV) -> TVLink {
-        let link = TVLink(tv, open: WebWire.open)
+        let link = TVLink(tv, open: PlainWire.open)
         link.virgin = virgin
         link.saved = { [weak self] _ in self?.saveTVs() }
         return link
@@ -116,8 +116,8 @@ final class Hub {
     /// Pairs up the box and the TV by themselves when there is only one way to do it.
     func assignBox() {
         guard virgin.boxes.count == 1, !links.contains(where: { $0.tv.virgin != nil }) else { return }
-        let plugged = links.filter { $0.virginInput != nil }
-        if plugged.count == 1 { plugged[0].tv.virgin = SavedBox(id: virgin.boxes[0].id, input: plugged[0].virginInput?.appID) }
+        let plugged = links.filter { $0.input(named: "virgin") != nil }
+        if plugged.count == 1 { plugged[0].tv.virgin = SavedBox(id: virgin.boxes[0].id, input: plugged[0].input(named: "virgin")?.appID) }
     }
 
     func add(name: String, host: String, uuid: String?) {
@@ -211,6 +211,12 @@ final class Hub {
         var seen = Set<String>()
         return active.flatMap(\.apps).filter { seen.insert($0.title.lowercased()).inserted }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    /// The make of box that the keys go to: "Virgin", "Sky", or "Box" when the TVs have different ones.
+    var boxBrand: String? {
+        let brands = Set(active.compactMap { $0.liveBox?.brand })
+        return brands.count > 1 ? "Box" : brands.first
     }
 
     var status: String {

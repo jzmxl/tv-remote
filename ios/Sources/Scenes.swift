@@ -16,6 +16,8 @@ struct TVScene: Codable, Identifiable, Hashable, Sendable {
         var input: TVApp?
         var volume: Int?
         var channel: String?
+        /// The channel is for the Sky box rather than the Virgin one.
+        var sky: Bool?
     }
 
     func summary(_ name: (String) -> String?) -> String {
@@ -25,7 +27,7 @@ struct TVScene: Codable, Identifiable, Hashable, Sendable {
             return used.count == 1 ? "\(name(used[0].id)!) off" : used.count == 2 ? "Both TVs off" : "\(used.count) TVs off"
         }
         return used.filter { $0.power == .on }.map { step in
-            let what = step.channel.map { $0.isEmpty ? "Virgin box" : "Channel " + $0 } ?? step.app?.title ?? step.input?.title
+            let what = step.channel.map { $0.isEmpty ? (step.sky == true ? "Sky box" : "Virgin box") : "Channel " + $0 } ?? step.app?.title ?? step.input?.title
             return [used.count > 1 ? name(step.id)! : nil, what ?? "On", step.volume.map { "volume \($0)" }].compactMap { $0 }.joined(separator: ", ")
         }
         .joined(separator: "; ")
@@ -59,10 +61,10 @@ struct TVScene: Codable, Identifiable, Hashable, Sendable {
         if step.app != nil { _ = await wait(8) { !link.apps.isEmpty } }
         if step.input != nil || step.channel != nil { _ = await wait(8) { !link.inputs.isEmpty } }
         if let level = step.volume { link.setVolume(level) }
-        if let channel = step.channel, let box = link.tv.virgin {
+        if let channel = step.channel, let box = step.sky == true ? link.tv.sky : link.tv.virgin {
             if let input = link.inputs.first(where: { $0.appID == box.input }) { link.show(input) }
             if channel.isEmpty { return nil }
-            guard await link.tune(channel) else { return "The Virgin box on \(link.tv.name) didn't answer" }
+            guard await link.tune(channel) else { return "The \(step.sky == true ? "Sky" : "Virgin") box on \(link.tv.name) didn't answer" }
         } else if let app = step.app {
             guard let here = link.match(app) else { return "\(link.tv.name) doesn't have \(app.title)" }
             link.launch(here)

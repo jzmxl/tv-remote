@@ -66,7 +66,11 @@ struct MoreKeys: View {
     ]
 
     private let virgin = [("Virgin options", "VIRGINOPTIONS"), ("Live TV", "VIRGINTV"), ("Box power", "VIRGINPOWER")]
-    private var boxIsOn: Bool { hub.active.contains { $0.liveBox != nil } }
+    private let sky = [("Sky options", "SKYOPTIONS"), ("Sky search", "SKYSEARCH"), ("Sky power", "SKYPOWER")]
+    private var boxKeys: [(String, String)] {
+        let brands = Set(hub.active.compactMap { $0.liveBox?.brand })
+        return (brands.contains("Virgin") ? virgin : []) + (brands.contains("Sky") ? sky : [])
+    }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -85,7 +89,7 @@ struct MoreKeys: View {
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach((boxIsOn ? virgin : []) + others, id: \.1) { name, key in
+                ForEach(boxKeys + others, id: \.1) { name, key in
                     Key(name: name) { hub.press(key) } face: {
                         Text(name).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(Look.mark)
                             .frame(maxWidth: .infinity).frame(height: 54).background(Raised(shape: RoundedRectangle(cornerRadius: 18)))
@@ -94,7 +98,7 @@ struct MoreKeys: View {
             }
         }
         .padding(20).padding(.top, 14)
-        .presentationDetents([.height(boxIsOn ? 464 : 400)])
+        .presentationDetents([.height(400 + 64 * CGFloat(boxKeys.count / 3))])
         .presentationDragIndicator(.visible)
     }
 }
@@ -332,6 +336,7 @@ struct TVSettings: View {
                 }
             }
             VirginSection(link: link, signingIn: $signingIn)
+            SkySection(link: link)
             Section {
                 Button("Pair again") {
                     link.tv.key = nil

@@ -25,15 +25,26 @@ struct SavedTV: Codable, Identifiable, Equatable, Sendable {
     var uuid: String?
     /// Not called "box": version 1.1 saved something else under that name.
     var virgin: SavedBox?
+    var sky: SavedBox?
 }
 
-/// Which Virgin box is on one of the TV's inputs.
+/// Which Virgin or Sky box is on one of the TV's inputs.
 struct SavedBox: Codable, Equatable, Sendable {
+    /// Virgin's name for the box, or the address of a Sky box.
     var id: String
     /// The app id of the input that it is plugged into.
     var input: String?
-    /// Send the arrows, OK and Back to the box too. A 360 box ignores them from the TV.
+    /// Send the arrows, OK and Back to the box too. The boxes ignore them from the TV.
     var arrows = true
+}
+
+/// The box that the TV is showing now.
+enum LiveBox {
+    case virgin(VirginAccount.Box), sky(SkyLink)
+
+    var brand: String { if case .sky = self { "Sky" } else { "Virgin" } }
+    @MainActor var showing: String { switch self { case .virgin(let box): box.showing; case .sky(let box): box.showing } }
+    @MainActor var asleep: Bool { switch self { case .virgin(let box): box.power == .standby; case .sky(let box): box.power == .standby } }
 }
 
 /// One open WebSocket. Sends keep their order; a failed send closes the wire, so `receive` throws.
@@ -71,6 +82,7 @@ final class TVLink: Identifiable {
     /// True while a text box is selected on the TV.
     private(set) var wantsText = false
     private(set) var wakingUntil = Date.distantPast
+    private(set) var sky: SkyLink?
 
     var tv: SavedTV { didSet { if tv != oldValue { saved?(tv) } } }
 
@@ -108,6 +120,7 @@ final class TVLink: Identifiable {
         run += 1
         let mine = run
         if state != .off { state = .connecting }
+        startSky()
         loop = Task { [weak self] in await self?.keepConnected(mine) }
     }
 
@@ -116,6 +129,27 @@ final class TVLink: Identifiable {
         loop?.cancel()
         loop = nil
         hangUp()
+        sky?.stop()
+    }
+
+    /// Picking another input from the TV's menu closes that menu.
+    private func nowShowing(_ app: String) {
+        if app != foreground { menuUntil = .distantPast }
+        foreground = app
+    }
+
+    private func startSky() {
+        if sky?.host != tv.sky?.id {
+            sky?.stop()
+            sky = tv.sky.map { SkyLink($0.id, open: open) }
+        }
+        sky?.start()
+    }
+
+    /// Saves which Sky box is on this TV, or none.
+    func setSky(_ box: SavedBox?) {
+        tv.sky = box
+        startSky()
     }
 
     func restart() {
@@ -125,23 +159,32 @@ final class TVLink: Identifiable {
     }
 
     /// The box, if it can be reached and it is what the TV is showing.
-    var liveBox: VirginAccount.Box? {
-        guard let set = tv.virgin, let virgin, virgin.state == .ready, isOn, !foreground.isEmpty, foreground == set.input,
-              let box = virgin.box(set.id), box.power != .off else { return nil }
-        return box
+    var liveBox: LiveBox? {
+        guard isOn, !foreground.isEmpty else { return nil }
+        if let sky, tv.sky?.input == foreground, sky.power != .off { return .sky(sky) }
+        if let set = tv.virgin, set.input == foreground, let virgin, virgin.state == .ready, let box = virgin.box(set.id), box.power != .off {
+            return .virgin(box)
+        }
+        return nil
     }
 
-    /// The input that looks like a Virgin box, by its name.
-    var virginInput: TVInput? { inputs.first { $0.title.lowercased().contains("virgin") } }
+    /// The input that looks like this make of box, by its name.
+    func input(named brand: String) -> TVInput? { inputs.first { $0.title.lowercased().contains(brand) } }
 
     /// Changes the box's channel, waking the box first if it is asleep.
     func tune(_ channel: String) async -> Bool {
-        guard await TVScene.wait(12, until: { liveBox != nil }), let box = liveBox, let virgin else { return false }
-        if box.power == .standby {
-            virgin.press("Power", on: box.id)
-            guard await TVScene.wait(12, until: { liveBox?.power == .on }) else { return false }
+        guard await TVScene.wait(12, until: { liveBox != nil }), let box = liveBox else { return false }
+        if box.asleep {
+            switch box {
+            case .virgin(let one): virgin?.press("Power", on: one.id)
+            case .sky(let one): one.press(0)
+            }
+            guard await TVScene.wait(20, until: { liveBox?.asleep == false }) else { return false }
         }
-        virgin.tune(channel, on: box.id)
+        switch box {
+        case .virgin(let one): virgin?.tune(channel, on: one.id)
+        case .sky(let one): one.tune(channel)
+        }
         return true
     }
 
@@ -260,7 +303,7 @@ final class TVLink: Identifiable {
             if let output = $0["soundOutput"] as? String { self?.soundOutput = output }
         }
         follow("com.webos.applicationManager/getForegroundAppInfo") { [weak self] in
-            if let app = $0["appId"] as? String { self?.foreground = app }
+            if let app = $0["appId"] as? String { self?.nowShowing(app) }
         }
         follow("com.webos.service.ime/registerRemoteKeyboard") { [weak self] in
             let box = ($0["focusChanged"] ?? $0["currentWidget"]) as? [String: Any]
@@ -356,14 +399,21 @@ final class TVLink: Identifiable {
         if ["MENU", "QMENU"].contains(button) { menuUntil = Date().addingTimeInterval(15) }
         let inMenu = Date() < menuUntil && ["UP", "DOWN", "LEFT", "RIGHT", "ENTER", "BACK"].contains(button)
         if inMenu { menuUntil = Date().addingTimeInterval(15) }
-        if !inMenu, let live = liveBox, let key = VirginAccount.key(for: button, arrows: tv.virgin?.arrows == true) {
-            virgin?.press(key, on: live.id)
-        } else {
-            pressOnTV(button)
+        switch inMenu ? nil : liveBox {
+        case .virgin(let box):
+            if let key = VirginAccount.key(for: button, arrows: tv.virgin?.arrows == true) { return virgin?.press(key, on: box.id) ?? () }
+        case .sky(let box):
+            if let code = SkyLink.code(for: button, arrows: tv.sky?.arrows == true) { return box.press(code) }
+        case nil: break
         }
+        pressOnTV(button)
     }
 
-    private func pressOnTV(_ button: String) { key("type:button\nname:\(button)\n\n") }
+    private func pressOnTV(_ button: String) {
+        // The other TV's box may be the one with these keys.
+        if ["SKY", "VIRGIN"].contains(where: button.hasPrefix) { return }
+        key("type:button\nname:\(button)\n\n")
+    }
     func move(_ x: Int, _ y: Int) { pointer?.send("type:move\ndx:\(x)\ndy:\(y)\ndown:0\n\n") }
     func scroll(_ y: Int) { pointer?.send("type:scroll\ndx:0\ndy:\(y)\n\n") }
     func click() { key("type:click\n\n") }
@@ -398,7 +448,10 @@ final class TVLink: Identifiable {
         if state == .standby { tell("system/turnOn") }
     }
 
-    func launch(_ app: TVApp) { tell("com.webos.applicationManager/launch", ["id": app.id]) }
+    func launch(_ app: TVApp) {
+        menuUntil = .distantPast
+        tell("com.webos.applicationManager/launch", ["id": app.id])
+    }
 
     // MARK: Sound, screen and picture
 
@@ -469,7 +522,10 @@ final class TVLink: Identifiable {
 
     func open(page: URL) { tell("system.launcher/open", ["target": page.absoluteString]) }
 
-    func show(_ input: TVInput) { tell("tv/switchInput", ["inputId": input.id]) }
+    func show(_ input: TVInput) {
+        menuUntil = .distantPast
+        tell("tv/switchInput", ["inputId": input.id])
+    }
 
     /// The same app can have another id on another TV, so fall back to its name.
     func match(_ app: TVApp) -> TVApp? {

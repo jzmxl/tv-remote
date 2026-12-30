@@ -185,11 +185,11 @@ struct Handset: View {
 
     private var lastRow: some View {
         HStack(spacing: 0) {
-            let onBox = hub.active.contains { $0.liveBox != nil }
-            Key(name: onBox ? "Virgin home" : "Channel list") { hub.press("LIST") } face: {
+            let box = hub.boxBrand
+            Key(name: box.map { $0 + " home" } ?? "Channel list") { hub.press("LIST") } face: {
                 HStack(spacing: 4) {
-                    Image(systemName: onBox ? "house.fill" : "list.bullet").font(.system(size: 14, weight: .bold))
-                    Text(onBox ? "Virgin" : "List").font(.system(size: 14, weight: .semibold))
+                    Image(systemName: box == nil ? "list.bullet" : "house.fill").font(.system(size: 14, weight: .bold))
+                    Text(box ?? "List").font(.system(size: 14, weight: .semibold))
                 }
                 .foregroundStyle(Look.mark).frame(maxWidth: .infinity).frame(height: 41)
             }

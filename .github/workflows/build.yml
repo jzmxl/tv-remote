@@ -37,13 +37,14 @@ jobs:
       - name: Try it in a simulator against two pretend TVs
         run: |
           python3 -m venv venv && venv/bin/pip install -q websockets aiohttp
-          sudo ifconfig lo0 alias 127.0.0.2; sudo ifconfig lo0 alias 127.0.0.4; sudo ifconfig lo0 alias 127.0.0.5
+          sudo ifconfig lo0 alias 127.0.0.2; sudo ifconfig lo0 alias 127.0.0.4; sudo ifconfig lo0 alias 127.0.0.5; sudo ifconfig lo0 alias 127.0.0.6
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=tv -keyout key.pem -out cert.pem
-          touch 1.log 2.log 4.log 5.log
+          touch 1.log 2.log 4.log 5.log 6.log
           nohup venv/bin/python test/fake_tv.py 127.0.0.1 1.log > a.txt 2>&1 &
           nohup venv/bin/python test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem > b.txt 2>&1 &
           nohup venv/bin/python test/fake_virgin.py 127.0.0.4 4.log > c.txt 2>&1 &
           nohup venv/bin/python test/fake_virgin.py 127.0.0.5 5.log > d.txt 2>&1 &
+          nohup venv/bin/python test/fake_sky.py 127.0.0.6 6.log > e.txt 2>&1 &
           (cd ios && xcodebuild -project TVRemote.xcodeproj -scheme TVRemote -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | tail -5)
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])")
@@ -67,17 +68,18 @@ jobs:
           need 1.log 'launch ."id": "org.jellyfin.webos"'; need 1.log 'setVolume ."volume": 20'; for k in 'key 5' 'key Guide' 'key Enter' 'tune ch501'; do need 4.log "^$k\$"; done
           need 1.log '^fetched image/jpeg True 206$'; need 1.log 'All done'
           [ -z "$bad" ]
-      - name: Tap through the Virgin sign-in like a person
+      - name: Tap through both boxes like a person
         run: |
           (cd ios && xcodebuild test -project TVRemote.xcodeproj -scheme TVRemote -destination "platform=iOS Simulator,id=$(xcrun simctl list devices booted -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v][0])")" \
             -derivedDataPath sim CODE_SIGNING_ALLOWED=NO -resultBundlePath ../taps.xcresult) > taps.txt 2>&1 || bad=1
-          grep -E "t =|error|passed|failed" taps.txt | tail -60; cat 5.log
+          grep -E "t =|error|passed|failed" taps.txt | tail -90; cat 5.log; echo; cat 6.log e.txt
           xcrun xcresulttool export attachments --path taps.xcresult --output-path taps && (cd taps && n=0; for f in *.png; do n=$((n+1)); cp "$f" ../out/tap$n.png; done) || true
           grep -qx "key 7" 5.log || bad=1
+          [ "$(tr '\n' ' ' < 6.log)" = "sky 52 sky 48 sky 49 sky 11 sky 6 sky 8 " ] || bad=1
           [ -z "$bad" ]
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: build, path: "out/*.*" }
       - name: Add the download
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.2.2-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 1.2.2 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."
+        run: gh release create "v1.3.0-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 1.3.0 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."

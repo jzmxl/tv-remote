@@ -170,7 +170,7 @@ await until("Virgin: signs in, finds the box and what is on") { virgin.state == 
 await until("Virgin: the next key is saved, not the used one") { saved()?.refreshToken == "key-2" && saved()?.household == "house_gb" }
 one.virgin = virgin
 let boxID = virgin.boxes[0].id
-one.tv.virgin = SavedBox(id: boxID, input: one.virginInput?.appID)
+one.tv.virgin = SavedBox(id: boxID, input: one.input(named: "virgin")?.appID)
 await until("the box's input is found by its name") { one.tv.virgin?.input == "com.webos.app.hdmi3" }
 one.press("CHANNELUP")
 await until("away from the box, channel keys go to the TV") { log(2).last == "button CHANNELUP" }
@@ -183,7 +183,7 @@ await until("box keys go to the box once each and in order, volume to the TV") {
 ["MENU", "DOWN", "ENTER"].forEach(one.press)
 await until("in the TV's own menu, arrows go to the TV") { Array(log(2).suffix(3)) == ["button MENU", "button DOWN", "button ENTER"] }
 virgin.press("Power", on: boxID)
-await until("box goes to standby") { one.liveBox?.power == .standby }
+await until("box goes to standby") { one.liveBox?.asleep == true }
 
 // The app was closed: the saved key and cookies carry on without another sign-in.
 virgin.stop()
@@ -221,6 +221,36 @@ problems = await TVScene(name: "Match", steps: [.init(id: one.id, power: .on, vo
 await until("scene: wakes a TV, picks an input and a box channel") { problems.isEmpty && two.showing == "PS5" && virgin.boxes[0].showing == "501 Sky Sports" }
 problems = await TVScene(name: "Odd", steps: [.init(id: two.id, power: .on, app: TVApp(id: "nope", title: "Nope"))]).run(on: [one, two]) { $0.wake() }
 await until("scene: a missing app is reported") { problems == ["Bedroom doesn't have Nope"] }
+// Sky Q
+let skyFound = await SkyLink.identify("127.0.0.6"), miniFound = await SkyLink.identify("127.0.0.7"), noSky = await SkyLink.identify("127.0.0.9")
+await until("Sky: a main box and a Mini are told apart") { skyFound?.name == "Sky Q main box" && miniFound?.name == "Sky Q Mini" && noSky == nil }
+one.setSky(SavedBox(id: "127.0.0.6", input: "com.webos.app.hdmi1"))
+await until("Sky: finds what is on, without signing in") { one.sky?.power == .on && one.sky?.showing == "101 BBC One HD" }
+one.press("CHANNELUP")
+await until("Sky: on the Virgin input, keys still go to the Virgin box") { log(4).last == "key ChannelUp" && log(5).isEmpty }
+one.show(one.inputs[0])
+await until("Sky: on its own input, the Sky box is live") { one.liveBox?.brand == "Sky" }
+["4", "0", "1", "GUIDE", "UP", "ENTER", "BACK", "LIST", "VOLUMEUP"].forEach(one.press)
+await until("Sky: keys go to the box once each and in order, volume to the TV") {
+    log(5) == ["52", "48", "49", "11", "16", "1", "2", "241"].map { "sky " + $0 } && log(2).last == "button VOLUMEUP"
+}
+await until("Sky: the new channel shows", 12) { one.liveBox?.showing == "401 SkySp Main HD" }
+["MENU", "UP"].forEach(one.press)
+await until("Sky: in the TV's own menu, arrows go to the TV") { log(2).last == "button UP" && log(5).count == 8 }
+one.press("SKYPOWER")
+await until("Sky: standby is noticed", 12) { one.liveBox?.asleep == true }
+problems = await TVScene(name: "News", steps: [.init(id: one.id, power: .on, channel: "103", sky: true)]).run(on: [one, two]) { $0.wake() }
+await until("Sky: a scene wakes the box and changes channel", 12) { problems.isEmpty && one.liveBox?.showing == "103 ITV1 HD" }
+let miniLink = SkyLink("127.0.0.7", open: Test.opener), lost = SkyLink("127.0.0.9", open: Test.opener)
+miniLink.start(); lost.start()
+await until("Sky: a Mini works, though it won't say what is on") { miniLink.power == .on && miniLink.showing.isEmpty }
+await until("Sky: a box that isn't there shows as off") { lost.power == .off }
+lost.press(1)
+await until("Sky: a key that didn't get through is noticed") { lost.missed == 1 }
+for _ in 0..<30 { miniLink.press(16) }
+miniLink.stop(); lost.stop(); one.setSky(nil)
+await until("Sky: box can be removed") { one.sky == nil && one.liveBox == nil }
+
 virgin.signOut()
 await until("signing out forgets the account") { kept == nil && one.liveBox == nil && virgin.state == .signedOut }
 

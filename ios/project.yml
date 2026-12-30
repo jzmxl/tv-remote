@@ -1,7 +1,7 @@
 name: TVRemote
 options: { bundleIdPrefix: uk.co.jzmxl, deploymentTarget: { iOS: "18.0" } }
 settings:
-  base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", MARKETING_VERSION: "1.2.2", CURRENT_PROJECT_VERSION: "1", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
+  base: { SWIFT_VERSION: "5.0", TARGETED_DEVICE_FAMILY: "1", MARKETING_VERSION: "1.3.0", CURRENT_PROJECT_VERSION: "1", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
 targets:
   TVRemote:
     type: application
@@ -20,7 +20,7 @@ targets:
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSLocalNetworkUsageDescription: Finds and controls the TVs on your Wi-Fi.
+        NSLocalNetworkUsageDescription: Finds and controls the TVs and Sky box on your Wi-Fi.
         NSMicrophoneUsageDescription: Lets you say an app name or what to type on the TV.
         NSSpeechRecognitionUsageDescription: Turns what you say into text for the TV.
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true, NSAllowsLocalNetworking: true }

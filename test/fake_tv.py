@@ -67,7 +67,7 @@ async def answer(ws, m):
     elif uri.endswith("listLaunchPoints"): extra = {"launchPoints": [{"title": t, "id": i} for t, i in (x.split(":") for x in APPS)]}
     elif uri.endswith("getExternalInputList"):
         extra = {"devices": [{"id": f"HDMI_{n}", "label": l, "appId": f"com.webos.app.hdmi{n}", "connected": c}
-                             for n, l, c in [(1, "PS5", True), (2, "HDMI 2", False), (3, "Virgin TV", True)]]}
+                             for n, l, c in [(1, "PS5", True), (2, "Sky Q", False), (3, "Virgin TV", True)]]}
     elif uri.endswith("getinfo"): extra = {"wiredInfo": {"macAddress": "AA:BB:CC:00:11:22"}, "wifiInfo": {"macAddress": "AA:BB:CC:00:11:23"}}
     elif uri.endswith("getSystemSettings"): extra = {"settings": {"pictureMode": picture}}
     else:
