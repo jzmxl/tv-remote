@@ -1,0 +1,42 @@
+name: Check the sign-in page
+on: { push: { branches: [page-check] } }
+permissions: { contents: read, actions: read }
+jobs:
+  page:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Desktop WebKit
+        run: |
+          mkdir -p out && python3 -m venv v && v/bin/pip install -q playwright && v/bin/playwright install webkit
+          cat > t.py <<'P'
+          import time
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b = p.webkit.launch(); d = p.devices["iPhone 15 Pro Max"]; g = b.new_page(**d)
+              g.on("console", lambda m: print("console", m.type, m.text[:300])); g.on("pageerror", lambda e: print("ERROR", str(e)[:500]))
+              g.on("requestfailed", lambda r: print("failed", r.url[:150], r.failure))
+              g.on("response", lambda r: r.status > 399 and print(r.status, r.url[:150]))
+              g.goto("https://virgintvgo.virginmedia.com/")
+              for n in (10, 30):
+                  time.sleep(n); g.screenshot(path=f"out/webkit{n}.png"); print(g.url)
+              print("keys", g.evaluate("Object.keys(localStorage)"))
+          P
+          v/bin/python t.py || true
+      - run: brew install xcodegen && cd ios && xcodegen generate
+      - name: The app and Safari in a simulator
+        run: |
+          (cd ios && xcodebuild -project TVRemote.xcodeproj -scheme TVRemote -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | tail -3)
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" ios/sim/Build/Products/Debug-iphonesimulator/TVRemote.app
+          sleep 60
+          xcrun simctl launch "$ID" uk.co.jzmxl.tvremote -testTVs 127.0.0.1 -testScreen virgin
+          for t in 1 2 3 4 5; do sleep 60; xcrun simctl io "$ID" screenshot out/app$t.png; done
+          xcrun simctl openurl "$ID" https://virgintvgo.virginmedia.com/
+          for t in 1 2 3; do sleep 50; xcrun simctl io "$ID" screenshot out/safari$t.png; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: page, path: "out/*" }
