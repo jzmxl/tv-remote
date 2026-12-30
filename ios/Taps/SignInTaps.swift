@@ -24,6 +24,9 @@ final class SignInTaps: XCTestCase {
 
         tap(app.navigationBars.buttons.element(boundBy: 0))
         tap(app.buttons["Done"])
+        // The Sky test leaves the pretend TV on another input.
+        tap(app.buttons["Inputs"].firstMatch)
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Virgin TV'")).firstMatch)
         XCTAssert(app.buttons["Virgin home"].waitForExistence(timeout: 30), "The remote isn't controlling the box")
         tap(app.buttons["7"])
         sleep(3)
