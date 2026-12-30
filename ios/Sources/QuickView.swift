@@ -11,13 +11,13 @@ struct QuickView: View {
             VStack(spacing: 11) {
                 ScrollView(.horizontal) {
                     HStack(spacing: 10) {
-                        ForEach(hub.scenes) { SceneTile(scene: $0) { editing = $0 }.frame(width: 152) }
+                        ForEach(hub.scenes) { SceneTile(scene: $0) { editing = $0 }.frame(width: 148) }
                         Button { editing = TVScene(name: "", steps: []) } label: {
                             VStack(spacing: 6) {
                                 Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).frame(height: 26)
                                 Text("New scene").font(.system(size: 13, weight: .semibold))
                             }
-                            .foregroundStyle(Look.mark).frame(width: 90, height: 90)
+                            .foregroundStyle(Look.mark).frame(width: 88, height: 90)
                             .background(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.26), style: .init(lineWidth: 1.4, dash: [5, 5])))
                             .contentShape(Rectangle())
                         }

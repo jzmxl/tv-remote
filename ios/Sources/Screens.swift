@@ -207,8 +207,8 @@ struct TVSet: View {
                     .frame(width: size.width * 0.34, height: 6)
             }
             .brightness(on ? 0 : -0.16).saturation(on ? 1 : 0.55).opacity(on ? 1 : 0.62)
-            .rotation3DEffect(.degrees(on ? 0 : 36 * lean), axis: (0, 1, 0), anchor: .bottom, perspective: 0.62)
-            .scaleEffect(on ? 1 : 0.92, anchor: .bottom)
+            .rotation3DEffect(.degrees(on ? 0 : 32 * lean), axis: (0, 1, 0), anchor: .bottom, perspective: 0.62)
+            .scaleEffect(on ? 1 : 0.84, anchor: .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(SinkStyle())
