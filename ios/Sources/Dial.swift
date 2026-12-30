@@ -38,17 +38,15 @@ struct Dial: View {
         ZStack {
             ZStack {
                 DialMetal(lamps: lamps, roll: roll, turn: turn + strain).animation(.smooth(duration: 0.7), value: lamps)
+                // A drop of glass under the finger, as on iOS's own controls.
+                if let way = pressed {
+                    Color.clear.frame(width: 84, height: 84).glassEffect(.clear.tint(.white.opacity(0.12)), in: Circle()).offset(x: way.x * 98, y: way.y * 98)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
                 ForEach(Arrow.allCases) { way in
                     Image(systemName: way.symbol).font(.system(size: 19, weight: .bold)).foregroundStyle(.white.opacity(pressed == way ? 1 : 0.92))
                         .shadow(color: pressed == way ? .white : .black.opacity(0.5), radius: pressed == way ? 9 : 2)
                         .offset(x: way.x * 98, y: way.y * 98)
-                }
-            }
-            .overlay {
-                // A drop of glass under the finger, as on iOS's own controls.
-                if let way = pressed {
-                    Color.clear.frame(width: 84, height: 84).glassEffect(.clear.tint(.white.opacity(0.12)), in: Circle()).offset(x: way.x * 98, y: way.y * 98)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity)).allowsHitTesting(false)
                 }
             }
             .rotation3DEffect(.degrees(pressed == nil ? 0 : 8), axis: (x: -(pressed?.y ?? 0), y: pressed?.x ?? 0, z: 0), perspective: 0.5)

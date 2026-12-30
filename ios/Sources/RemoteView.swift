@@ -90,11 +90,14 @@ private struct Pressable<Label: View>: View {
         label
             .overlay {
                 if let lens, lit {
-                    Color.clear.glassEffect(.clear, in: RoundedRectangle(cornerRadius: lens, style: .continuous)).transition(.opacity).allowsHitTesting(false)
+                    let shape = RoundedRectangle(cornerRadius: lens, style: .continuous)
+                    shape.fill(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.03), .white.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.20), .white.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.4))
+                        .transition(.opacity).allowsHitTesting(false)
                 }
             }
             .overlay {
-                EllipticalGradient(colors: [.white.opacity(0.50), .white.opacity(0.20), .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                EllipticalGradient(colors: [.white.opacity(0.16), .white.opacity(0.09), .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
                     .blendMode(.plusLighter).opacity(lit ? 1 : 0).allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -453,7 +456,14 @@ struct Bar: View {
         return ZStack(alignment: .topLeading) {
             Color.clear.frame(width: Self.width, height: 64).lit(Capsule(), touch: false)
             Capsule().fill(.white.opacity(glass ? 0.07 : 0.17)).frame(width: Self.cell, height: 54).position(x: x, y: 32)
-            ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, one in tab(one, near: glass ? closeness(index, x) : 0) }
+            ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, one in
+                // The one under the lens is drawn again above it, or the glass would bend it past reading.
+                tab(one).opacity(1 - (glass ? min(1, closeness(index, x) * 1.5) : 0))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(one.name)
+                    .accessibilityAddTraits(page == one ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { open(one) }
+                    .position(x: Self.middle(of: one), y: 32)
+            }
             if glass {
                 Color.clear.frame(width: Self.cell + 14, height: 74)
                     .glassEffect(.clear.tint(hub.lamps.light(at: CGPoint(x: 220, y: 300)).glow.color.opacity(0.10)), in: Capsule())
@@ -461,6 +471,15 @@ struct Bar: View {
                     .scaleEffect(x: 1 + stretch, y: 1 - stretch * 0.6)
                     .position(x: x, y: 32)
                     .transition(.scale(scale: 0.8).combined(with: .opacity)).allowsHitTesting(false)
+                ZStack {
+                    ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, one in
+                        let near = closeness(index, x)
+                        tab(one).foregroundStyle(.white).scaleEffect(1 + near * 0.18).opacity(min(1, near * 2)).position(x: Self.middle(of: one), y: 32)
+                    }
+                }
+                .frame(width: Self.width, height: 64)
+                .mask { Capsule().frame(width: Self.cell + 6, height: 68).position(x: x, y: 32) }
+                .transition(.opacity).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .frame(width: Self.width, height: 64)
@@ -471,18 +490,13 @@ struct Bar: View {
     private static func middle(of page: Page) -> Double { inset + cell * (Double(Page.allCases.firstIndex(of: page) ?? 0) + 0.5) }
     private func closeness(_ index: Int, _ x: Double) -> Double { max(0, 1 - abs(x - Self.inset - Self.cell * (Double(index) + 0.5)) / (Self.cell * 0.9)) }
 
-    private func tab(_ one: Page, near: Double) -> some View {
-        let here = page == one
-        return VStack(spacing: 2) {
+    private func tab(_ one: Page) -> some View {
+        VStack(spacing: 2) {
             Image(systemName: one.symbol).font(.system(size: 19, weight: .semibold)).frame(height: 24)
             Text(one.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).fixedSize()
         }
-        .foregroundStyle(.white.opacity(here || near > 0.5 ? 1 : 0.74))
-        .scaleEffect(1 + near * 0.20)
+        .foregroundStyle(.white.opacity(page == one ? 1 : 0.74))
         .frame(width: Self.cell, height: 54).contentShape(Rectangle())
-        .accessibilityElement(children: .ignore).accessibilityLabel(one.name).accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { open(one) }
-        .position(x: Self.middle(of: one), y: 32)
     }
 
     private func slide(_ drag: DragGesture.Value) {

@@ -49,6 +49,8 @@ struct Display: View {
     @Environment(Hub.self) private var hub
     let link: TVLink
     let size: CGSize
+    /// With several TVs in a row there is only room for one line, and the TV's name matters most.
+    private var small: Bool { size.height < 78 }
     /// The picture stays while the screen goes dark.
     @State private var last = Showing.plain
 
@@ -91,7 +93,7 @@ struct Display: View {
             if hub.chosen.contains(link.id), !hub.typed.isEmpty { corner(Text(hub.typed).font(.system(size: size.height * 0.27, weight: .bold).width(.expanded)).monospacedDigit(), .topTrailing) }
             corner(HStack(spacing: 5) {
                 // With nothing else to show, the name goes in the middle instead.
-                if view != .plain { Text(link.tv.name).font(.system(size: max(10, size.height * 0.115), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
+                if view != .plain && !small { Text(link.tv.name).font(.system(size: max(10, size.height * 0.115), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
                 if link.muted { Image(systemName: "speaker.slash.fill").font(.system(size: size.height * 0.11, weight: .bold)) }
             }, .topLeading)
         }
@@ -108,13 +110,13 @@ struct Display: View {
         case .app(let app):
             VStack(spacing: size.height * 0.05) {
                 AppTile(app: app, side: size.height * 0.42)
-                Text(app.title).font(.system(size: max(9, size.height * 0.105), weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).shadow(color: .black.opacity(0.5), radius: 3)
+                Text(small ? link.tv.name : app.title).font(.system(size: max(9, size.height * 0.105), weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).shadow(color: .black.opacity(0.5), radius: 3)
             }
-            .padding(.horizontal, 8).offset(y: size.height * 0.07)
+            .padding(.horizontal, 6).offset(y: small ? 0 : size.height * 0.07)
         case .channel(let number, let name, _):
             HStack(alignment: .firstTextBaseline, spacing: size.height * 0.08) {
                 if !number.isEmpty { Text(number).font(.system(size: size.height * 0.25, weight: .bold).width(.expanded)) }
-                Text(name).font(.system(size: size.height * 0.125, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(small ? link.tv.name : name).font(.system(size: max(9, size.height * 0.125), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .padding(.horizontal, size.height * 0.11).padding(.bottom, size.height * 0.07).padding(.top, size.height * 0.22)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,9 +125,9 @@ struct Display: View {
         case .input(let title):
             VStack(spacing: size.height * 0.06) {
                 Image(systemName: Self.symbol(for: title)).font(.system(size: size.height * 0.30, weight: .semibold))
-                Text(title).font(.system(size: size.height * 0.13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(small ? link.tv.name : title).font(.system(size: max(9, size.height * 0.13), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 2).padding(.horizontal, 8)
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 2).padding(.horizontal, 6).offset(y: small ? 0 : size.height * 0.05)
         case .words(let words):
             Text(words).font(.system(size: size.height * 0.15, weight: .semibold)).multilineTextAlignment(.center).padding(8)
         default:
