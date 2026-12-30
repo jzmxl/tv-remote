@@ -60,7 +60,10 @@ final class SignInTaps: XCTestCase {
         XCTAssert(app.navigationBars["Virgin TV"].exists, "The sign-in page closed by itself")
         picture("sign-in")
 
-        tap(app.webViews.buttons["Sign in here"])
+        // A web page can miss a tap while it is still loading, so tap again if it is still there.
+        let signIn = app.webViews.buttons["Sign in here"]
+        tap(signIn)
+        for _ in 0..<4 where !signIn.waitForNonExistence(timeout: 8) { signIn.tap() }
         XCTAssert(app.cells.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH 'Connected' OR value == 'Connected'"))
             .firstMatch.waitForExistence(timeout: 90), "Signing in didn't finish")
         picture("signed in")
