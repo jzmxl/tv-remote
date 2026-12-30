@@ -62,7 +62,7 @@ jobs:
             -derivedDataPath sim CODE_SIGNING_ALLOWED=NO -resultBundlePath ../taps.xcresult) > taps.txt 2>&1 || bad=1
           grep -E "error:|Test Case.*(passed|failed)" taps.txt; cat 5.log; echo; cat 6.log e.txt
           xcrun xcresulttool export attachments --path taps.xcresult --output-path taps && (cd taps && n=0; for f in *.png; do n=$((n+1)); cp "$f" ../out/tap$n.png; done) || true
-          grep -qx "key 7" 5.log && grep -qx "key Power" 5.log || bad=1
+          grep -qx "key 7" 5.log || bad=1
           for k in UP RIGHT ENTER; do grep -qx "button $k" 2.log || bad=1; done
           [ "$(tr '\n' ' ' < 6.log)" = "sky 52 sky 48 sky 49 sky 11 sky 6 sky 8 sky 0 " ] || bad=1
           [ -z "$bad" ]

@@ -74,8 +74,7 @@ final class SignInTaps: XCTestCase {
         tap(app.buttons["7"])
         picture("typed")
         sleep(3)
-        tap(app.buttons["Virgin box power"].firstMatch)
-        sleep(3)
+        power("Virgin", in: app)
     }
 
     func testSkyBox() {
@@ -113,8 +112,7 @@ final class SignInTaps: XCTestCase {
         sleep(2)
         app.swipeDown(velocity: .fast)
         sleep(1)
-        tap(app.buttons["Sky box power"].firstMatch)
-        sleep(4)
+        power("Sky", in: app)
         picture("sky-asleep")
     }
 
@@ -130,6 +128,16 @@ final class SignInTaps: XCTestCase {
     private func input(_ name: String, in app: XCUIApplication) {
         tap(app.buttons["Apps and inputs"].firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch)
+    }
+
+    /// Turns a box off with its own key, and waits until the app says that it is asleep.
+    private func power(_ brand: String, in app: XCUIApplication) {
+        let key = app.buttons[brand + " box power"].firstMatch
+        XCTAssert(key.waitForExistence(timeout: 20), "No power key for the \(brand) box")
+        XCTAssertEqual(key.value as? String, "On")
+        key.tap()
+        expectation(for: NSPredicate(format: "value == 'Asleep'"), evaluatedWith: key)
+        waitForExpectations(timeout: 25)
     }
 
     private func tap(_ element: XCUIElement) {
