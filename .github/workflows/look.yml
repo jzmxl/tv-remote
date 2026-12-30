@@ -14,7 +14,7 @@ jobs:
         run: |
           (curl -sSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q x.zip -d /tmp/xg) &
           (python3 -m venv venv && venv/bin/pip install -q websockets aiohttp) &
-          (xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])" > id.txt; xcrun simctl boot "$(cat id.txt)") &
+          (xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])" > id.txt) &
           wait
       - name: Build
         run: |
@@ -26,6 +26,7 @@ jobs:
         run: |
           for n in 2 6; do sudo ifconfig lo0 alias 127.0.0.$n; done
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=tv -keyout key.pem -out cert.pem 2>/dev/null
+          xcrun simctl boot "$(cat id.txt)"
           mkdir -p out; touch 1.log 2.log 6.log; T=venv/bin/python
           nohup $T test/fake_tv.py 127.0.0.1 1.log --app org.jellyfin.webos --volume 13 --no-typing > a.txt 2>&1 &
           nohup $T test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem --app com.webos.app.hdmi2 --volume 24 --no-typing > b.txt 2>&1 &

@@ -102,8 +102,6 @@ struct SceneTile: View {
     }
 }
 
-extension TVScene.Step: Identifiable {}
-
 struct TVCard: View {
     @Environment(Hub.self) private var hub
     let link: TVLink
