@@ -28,15 +28,23 @@ async def refresh(request):
     valid, access = f"key-{count}", f"pass-{count}"
     log("refresh")
     answer = web.json_response({"householdId": HOUSE, "accessToken": access, "refreshToken": valid, "username": "me", "refreshTokenExpiry": 4102444800})
-    answer.set_cookie("ACCESSTOKEN", access, path="/", httponly=True)
-    answer.set_cookie("CLAIMSTOKEN", "claims", path="/", max_age=9999)
+    # As the real service does: the old cookie is blanked, with a badly formed date, beside the new one.
+    blank = "ACCESSTOKEN=;Version=1;Path=/;Max-Age=0;HttpOnly; Expires: Wed, 21 Oct 2015 00:00:00 GMT"
+    for line in ("CLAIMSTOKEN=claims; Path=/", blank, f"ACCESSTOKEN={access};Version=1;Path=/;HttpOnly", blank):
+        answer.headers.add("Set-Cookie", line)
     return answer
 
 
 @web.middleware
 async def check(request, handler):
     if "authorization" not in request.path and "mqtt" != request.path[1:] and "config-service" not in request.path and request.path != "/page":
-        if request.cookies.get("ACCESSTOKEN") != access:
+        given = request.cookies.get("ACCESSTOKEN")
+        # Without a sign-in, the real service answers for an anonymous visitor in some places.
+        if not given and "/people" in request.path:
+            log("anonymous")
+            return web.json_response({"customerId": "anonymous", "cityId": 40980})
+        if given != access:
+            log("401")
             return web.json_response({}, status=401)
     return await handler(request)
 
@@ -49,7 +57,7 @@ async def config(_):
 
 async def customer(request):
     assert request.match_info["id"] == HOUSE and request.query["with"] == "profiles,devices"
-    return web.json_response({"cityId": 40, "assignedDevices": [{"deviceId": BOX, "hashedCPEId": "x", "platformType": "EOS",
+    return web.json_response({"customerId": HOUSE, "cityId": 40, "assignedDevices": [{"deviceId": BOX, "hashedCPEId": "x", "platformType": "EOS",
                                                                 "settings": {"deviceFriendlyName": "Living room box"}}, {"platformType": "?"}]})
 
 

@@ -27,6 +27,8 @@ final class VirginAccount {
         var refreshToken: String
         var household = ""
         var cookies: [String: String] = [:]
+        /// The same sign-in from the body of the answer, in case the cookie is refused.
+        var spare: String?
         var expires = 0.0
     }
 
@@ -35,7 +37,7 @@ final class VirginAccount {
         var save: (Data?) -> Void
     }
 
-    private enum Problem: Error { case signIn, web(Int), badReply }
+    private enum Problem: Error { case signIn, web(Int), badReply, anonymous }
 
     private(set) var state = State.signedOut
     private(set) var boxes: [Box] = []
@@ -52,6 +54,8 @@ final class VirginAccount {
     @ObservationIgnored private var mqtt: MQTTClient?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var run = 0
+    /// What the app was doing, for the message if it fails.
+    @ObservationIgnored private var step = ""
     @ObservationIgnored private let me = VirginAccount.newID(10)
 
     nonisolated static let address = URL(string: "https://spark-prod-gb.gnp.cloud.virgintvgo.virginmedia.com")!
@@ -127,11 +131,13 @@ final class VirginAccount {
                 return
             } catch let problem {
                 guard run == mine else { return }
-                if case Problem.web(let code) = problem {
-                    state = .failed("Virgin's service answered with error \(code)")
+                switch problem {
+                case Problem.web(let code):
+                    state = .failed("Virgin answered with error \(code) while \(step)")
                     if code == 429 { wait = 60 }
-                } else {
-                    state = .failed("Can't reach Virgin's service")
+                case Problem.anonymous: state = .failed("Virgin didn't recognise the sign-in while \(step)")
+                case MQTTClient.Problem.refused(let code): state = .failed("Virgin refused the box connection (\(code))")
+                default: state = .failed("Lost Virgin's service while \(step)")
                 }
             }
             mqtt?.close()
@@ -145,13 +151,16 @@ final class VirginAccount {
 
     private func connect(_ mine: Int) async throws {
         guard let current = session else { throw Problem.signIn }
-        if current.cookies.isEmpty || current.expires < Date().timeIntervalSince1970 + 86400 { try await refresh() }
+        step = "renewing the sign-in"
+        if (current.cookies["ACCESSTOKEN"] ?? "").isEmpty || current.expires < Date().timeIntervalSince1970 + 86400 { try await refresh() }
+        step = "reading its settings"
         let config = try await get(home.absoluteString + "/gb/en/config-service/conf/web/backoffice.json") as? [String: Any] ?? [:]
         services = config.compactMapValues { ($0 as? [String: Any])?["URL"] as? String }
         guard let household = session?.household, let people = services["personalizationService"],
               let security = services["authorizationService"], let broker = services["mqttBroker"].flatMap(URL.init(string:)) else { throw Problem.badReply }
 
-        let customer = try await get(people + "/v1/customer/\(household)?with=profiles%2Cdevices") as? [String: Any] ?? [:]
+        step = "finding your box"
+        let customer = try await get(people + "/v1/customer/\(household)?with=profiles%2Cdevices", mine: true) as? [String: Any] ?? [:]
         let found = (customer["assignedDevices"] as? [[String: Any]] ?? []).compactMap { item -> Box? in
             guard let id = item["deviceId"] as? String else { return nil }
             let name = (item["settings"] as? [String: Any])?["deviceFriendlyName"] as? String
@@ -168,7 +177,9 @@ final class VirginAccount {
             }
         }
 
+        step = "asking to connect to the box"
         guard let token = (try await get(security + "/v1/mqtt/token") as? [String: Any])?["token"] as? String else { throw Problem.badReply }
+        step = "connecting to the box"
         let new = MQTTClient(try await open(broker))
         guard run == mine else { new.close(); throw Problem.badReply }
         mqtt = new
@@ -208,17 +219,29 @@ final class VirginAccount {
         }
         guard let token = reply["refreshToken"] as? String, let household = reply["householdId"] as? String else { throw Problem.badReply }
         var cookies: [String: String] = [:]
-        let headers = Dictionary(uniqueKeysWithValues: answer.allHeaderFields.compactMap { key, value in
-            (key as? String).map { ($0, "\(value)") }
-        })
-        for cookie in HTTPCookie.cookies(withResponseHeaderFields: headers, for: home) { cookies[cookie.name] = cookie.value }
-        if cookies["ACCESSTOKEN"] == nil, let access = reply["accessToken"] as? String { cookies["ACCESSTOKEN"] = access }
+        for (key, value) in answer.allHeaderFields where "\(key)".lowercased() == "set-cookie" {
+            cookies.merge(Self.cookies(in: "\(value)")) { $1 }
+        }
+        let access = reply["accessToken"] as? String
+        if cookies["ACCESSTOKEN"] == nil { cookies["ACCESSTOKEN"] = access }
         // Saved at once: the old token is already used up.
-        session = Session(refreshToken: token, household: household, cookies: cookies,
+        session = Session(refreshToken: token, household: household, cookies: cookies, spare: access,
                           expires: (reply["refreshTokenExpiry"] as? NSNumber)?.doubleValue ?? 0)
     }
 
-    private func get(_ address: String, again: Bool = true) async throws -> Any {
+    /// Virgin sends a blank cookie that clears the old sign-in, with a badly formed date, next to the real one.
+    /// iOS joins them all into one line, so read it by hand and never let a blank win.
+    nonisolated static func cookies(in header: String) -> [String: String] {
+        var found: [String: String] = [:]
+        for match in header.matches(of: #/(?:^|,\s*)([A-Za-z0-9_\-]+)=([^;,]*)/#) {
+            let value = match.2.trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty { found[String(match.1)] = value }
+        }
+        return found
+    }
+
+    /// With `mine`, an answer about an anonymous visitor counts as being signed out. Virgin gives one instead of an error.
+    private func get(_ address: String, mine: Bool = false, again: Bool = true) async throws -> Any {
         guard let url = URL(string: address) else { throw Problem.badReply }
         var request = URLRequest(url: url)
         // The sign-in only ever goes to Virgin's own server.
@@ -227,12 +250,20 @@ final class VirginAccount {
         }
         let (data, response) = try await web.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 && again {
+        let object = try? JSONSerialization.jsonObject(with: data)
+        let anonymous = mine && (object as? [String: Any])?["customerId"] as? String == "anonymous"
+        if code == 401 || anonymous {
+            if let spare = session?.spare, spare != session?.cookies["ACCESSTOKEN"] {
+                session?.cookies["ACCESSTOKEN"] = spare
+                return try await get(address, mine: mine, again: again)
+            }
+            guard again else { throw anonymous ? Problem.anonymous : Problem.web(code) }
             try await refresh()
-            return try await get(address, again: false)
+            return try await get(address, mine: mine, again: false)
         }
         guard (200..<300).contains(code) else { throw Problem.web(code) }
-        return try JSONSerialization.jsonObject(with: data)
+        guard let object else { throw Problem.badReply }
+        return object
     }
 
     // MARK: Messages from the boxes

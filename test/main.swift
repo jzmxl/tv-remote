@@ -155,6 +155,11 @@ func saved() -> VirginAccount.Session? { kept.flatMap { try? JSONDecoder().decod
 await until("reads the sign-in key however the page stores it") {
     VirginAccount.token(from: "\"first\"") == "first" && VirginAccount.token(from: "first") == "first" && VirginAccount.token(from: "null") == nil
 }
+let blankCookie = "ACCESSTOKEN=;Version=1;Domain=virginmedia.com;Path=/;Secure;Max-Age=0;HttpOnly; Expires: Wed, 21 Oct 2015 00:00:00 GMT"
+await until("a blank cookie beside the real one is ignored, in any order") {
+    ["ACCESSTOKEN=ey.J-a_b;Path=/, \(blankCookie), CLAIMSTOKEN=x", "\(blankCookie), CLAIMSTOKEN=x;Expires=Wed, 30-Dec-2026 09:00:00 GMT, ACCESSTOKEN=ey.J-a_b;Path=/"]
+        .allSatisfy { VirginAccount.cookies(in: $0) == ["ACCESSTOKEN": "ey.J-a_b", "CLAIMSTOKEN": "x"] } && VirginAccount.cookies(in: blankCookie).isEmpty
+}
 var virgin = VirginAccount(home: address, store: store, open: Test.opener)
 virgin.start()
 await until("Virgin: does nothing until signed in") { virgin.state == .signedOut && log(4).isEmpty }
@@ -187,11 +192,17 @@ virgin = VirginAccount(home: address, store: store, open: Test.opener)
 one.virgin = virgin
 virgin.start()
 await until("Virgin: reopening doesn't use up another key") { virgin.state == .ready && log(4).filter { $0.hasPrefix("refresh") }.count == refreshes }
-if var stale = saved() { stale.cookies = ["ACCESSTOKEN": "stale"]; virgin.stop(); kept = try! JSONEncoder().encode(stale) }
+// What version 1.2.1 left on the phone: a good key, but a useless cookie. It should mend itself without signing in again.
+if var blank = saved() { blank.cookies = ["ACCESSTOKEN": ""]; blank.spare = nil; virgin.stop(); kept = try! JSONEncoder().encode(blank) }
 virgin = VirginAccount(home: address, store: store, open: Test.opener)
 one.virgin = virgin
 virgin.start()
-await until("Virgin: an expired sign-in renews itself") { virgin.state == .ready && saved()?.refreshToken == "key-3" }
+await until("Virgin: a blank saved cookie mends itself") { virgin.state == .ready && virgin.boxes.count == 1 && saved()?.refreshToken == "key-3" }
+if var stale = saved() { stale.spare = nil; stale.cookies = ["ACCESSTOKEN": "stale"]; virgin.stop(); kept = try! JSONEncoder().encode(stale) }
+virgin = VirginAccount(home: address, store: store, open: Test.opener)
+one.virgin = virgin
+virgin.start()
+await until("Virgin: an expired sign-in renews itself") { virgin.state == .ready && saved()?.refreshToken == "key-4" }
 
 // A TV saved by version 1.1, with its TiVo settings, must keep its pairing.
 let old = #"{"id":"a","name":"NANO81T6A","host":"192.168.0.103","key":"paired","macs":[],"unsigned":true,"box":{"host":"192.168.0.9","arrows":true}}"#

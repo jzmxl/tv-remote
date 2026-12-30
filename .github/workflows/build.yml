@@ -22,6 +22,18 @@ jobs:
         run: |
           mkdir -p out/Payload && cp -R ios/build/Build/Products/Release-iphoneos/TVRemote.app out/Payload/
           cd out && zip -qry TVRemote.ipa Payload && unzip -tq TVRemote.ipa && rm -r Payload
+      - name: How Apple's own code reads Virgin's cookies
+        run: |
+          cat > c.swift <<'S'
+          import Foundation
+          let blank = "ACCESSTOKEN=;Version=1;Domain=virginmedia.com;Path=/;Secure;Max-Age=0;HttpOnly; Expires: Wed, 21 Oct 2015 00:00:00 GMT"
+          let good = "ACCESSTOKEN=good;Version=1;Domain=virginmedia.com;Path=/;Secure;HttpOnly"
+          for (name, line) in [("good alone", good), ("blank first", blank + ", " + good), ("blank last", good + ", " + blank)] {
+              let found = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: URL(string: "https://a.virginmedia.com")!)
+              print("COOKIES", name, found.map { "\($0.name)=\($0.value)" })
+          }
+          S
+          swift c.swift
       - name: Try it in a simulator against two pretend TVs
         run: |
           python3 -m venv venv && venv/bin/pip install -q websockets aiohttp
@@ -68,4 +80,4 @@ jobs:
         with: { name: build, path: "out/*.*" }
       - name: Add the download
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.2.1-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 1.2.1 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."
+        run: gh release create "v1.2.2-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 1.2.2 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."
