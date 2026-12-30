@@ -1,0 +1,42 @@
+name: Look
+# Pictures of every screen on an iPhone 18 Pro Max, without making a release.
+on:
+  push: { branches: [v2] }
+permissions: { contents: read }
+concurrency: { group: "look-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { runner: [xcode-27, macos-26] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          xcodebuild -version; sysctl -n hw.ncpu
+          curl -sSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q x.zip -d /tmp/xg && /tmp/xg/xcodegen/bin/xcodegen --version
+          python3 -m venv venv && venv/bin/pip install -q websockets aiohttp
+          xcrun simctl list devices available | grep -E "iOS|Pro Max"
+      - name: Build
+        run: |
+          (cd ios && /tmp/xg/xcodegen/bin/xcodegen generate -q)
+          set -o pipefail
+          cd ios && xcodebuild -project TVRemote.xcodeproj -scheme TVRemote -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|warning: |BUILD|\*\*" | sort -u | head -80
+      - name: Pictures
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=tv -keyout key.pem -out cert.pem 2>/dev/null
+          mkdir -p out; touch 1.log 2.log
+          nohup venv/bin/python test/fake_tv.py 127.0.0.1 1.log > a.txt 2>&1 &
+          nohup venv/bin/python test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem > b.txt 2>&1 &
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b | tail -1
+          xcrun simctl install "$ID" ios/sim/Build/Products/Debug-iphonesimulator/TVRemote.app
+          for s in remote quick settings; do
+            xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.tvremote -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 12
+            xcrun simctl io "$ID" screenshot out/$s.png
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "look-${{ matrix.runner }}", path: out }
