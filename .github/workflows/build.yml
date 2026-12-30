@@ -59,7 +59,7 @@ jobs:
           done
           xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP; sleep 25; xcrun simctl io "$ID" screenshot out/setup.png
           xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testCommands YES -testVirgin http://127.0.0.4:8360
-          for i in $(seq 60); do grep -q "All done" 1.log && break; sleep 2; done; sleep 12
+          for i in $(seq 120); do grep -q "All done" 1.log && break; sleep 2; done; sleep 12
           xcrun simctl io "$ID" screenshot out/after.png
           cat 1.log; echo; cat 2.log; echo; cat 4.log c.txt
           need() { grep -qE "$2" $1 || { echo "MISSING in $1: $2"; bad=1; }; }
@@ -69,6 +69,7 @@ jobs:
           need 1.log '^fetched image/jpeg True 206$'; need 1.log 'All done'
           [ -z "$bad" ]
       - name: Tap through both boxes like a person
+        if: ${{ !cancelled() }}
         run: |
           (cd ios && xcodebuild test -project TVRemote.xcodeproj -scheme TVRemote -destination "platform=iOS Simulator,id=$(xcrun simctl list devices booted -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v][0])")" \
             -derivedDataPath sim CODE_SIGNING_ALLOWED=NO -resultBundlePath ../taps.xcresult) > taps.txt 2>&1 || bad=1

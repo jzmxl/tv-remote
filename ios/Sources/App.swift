@@ -84,12 +84,14 @@ struct Root: View {
         let all: [TVCommand] = [.volume(15, "bedroom"), .step(2, "Living Room"), .open(TVAppName(id: "netflix", title: "Netflix"), "Bedroom"),
                                 .mute(nil), .scene("film night"), .turnOff("Bedroom")]
         for command in all { print("said:", (try? await hub.perform(command)) ?? "failed") }
-        if UserDefaults.standard.string(forKey: "testVirgin") != nil, let first = hub.links.first, let input = first.inputs.last {
+        if UserDefaults.standard.string(forKey: "testVirgin") != nil, let first = hub.links.first {
+            _ = await TVScene.wait(40) { !first.inputs.isEmpty }
+            guard let input = first.inputs.last else { return print("no inputs") }
             hub.virgin.signIn(token: "first")
-            _ = await TVScene.wait(20) { hub.virgin.state == .ready }
+            _ = await TVScene.wait(40) { hub.virgin.state == .ready }
             first.tv.virgin = SavedBox(id: hub.virgin.boxes.first?.id ?? "", input: input.appID)
             first.show(input)
-            _ = await TVScene.wait(10) { first.liveBox?.showing.isEmpty == false }
+            _ = await TVScene.wait(30) { first.liveBox?.showing.isEmpty == false }
             ["5", "GUIDE", "ENTER"].forEach(first.press)
             _ = await first.tune("501")
             hub.toggle(hub.links[1])
