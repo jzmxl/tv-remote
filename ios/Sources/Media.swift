@@ -229,7 +229,7 @@ struct PhotosSheet: View {
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
             }
-            .padding(20).tint(Look.tint)
+            .padding(20).tint(hub.accent)
             .navigationTitle("Photos on the TV").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -257,7 +257,7 @@ struct PhotosSheet: View {
             index += amount
             send()
         } label: {
-            Symbol(name: symbol).frame(width: 84, height: 54).background(Raised(shape: RoundedRectangle(cornerRadius: 20)))
+            Symbol(name: symbol).modifier(SheetKey(height: 54)).frame(width: 84)
         }
         .disabled(!items.indices.contains(index + amount)).opacity(items.indices.contains(index + amount) ? 1 : 0.4)
         .accessibilityLabel(name)

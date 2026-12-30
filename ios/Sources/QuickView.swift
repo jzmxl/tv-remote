@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Quick tab: scenes, then a card for each TV.
+/// The Quick page: scenes, then a card for each TV.
 struct QuickView: View {
     @Environment(Hub.self) private var hub
     @Binding var sheet: Sheet?
@@ -8,57 +8,101 @@ struct QuickView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                    ForEach(hub.scenes) { scene in sceneKey(scene) }
+            VStack(spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) {
+                    ForEach(hub.scenes) { SceneTile(scene: $0) { editing = $0 } }
                     Button { editing = TVScene(name: "", steps: []) } label: {
-                        Text("New scene").font(.system(size: 16, weight: .semibold)).foregroundStyle(Look.mark)
-                            .frame(maxWidth: .infinity).frame(height: 76)
-                            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color(white: 0.38), lineWidth: 1.5))
+                        Label("New scene", systemImage: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Look.mark)
+                            .frame(maxWidth: .infinity).frame(height: 94)
+                            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.24), style: .init(lineWidth: 1.4, dash: [5, 5])))
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(SinkStyle())
                 }
                 ForEach(hub.links) { TVCard(link: $0) }
-                HStack(spacing: 10) {
-                    sender("Message", .message)
-                    sender("YouTube link", .youtube)
-                    sender("Photos", .photos)
+                HStack(spacing: 12) {
+                    sender("Message", "text.bubble.fill", .message)
+                    sender("YouTube link", "play.rectangle.fill", .youtube)
+                    sender("Photos", "photo.fill", .photos)
                 }
-                Text("Hold a scene to change or delete it.").font(.system(size: 14)).foregroundStyle(Look.quiet)
             }
-            .padding(.horizontal, 16).padding(.vertical, 6)
+            .padding(.horizontal, 18).padding(.vertical, 14)
         }
         .scrollIndicators(.hidden)
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 34)
+            }
+        }
+        .frame(width: Stage.size.width, height: 604)
+        .position(x: 220, y: 206 + 302)
         .sheet(item: $editing) { SceneEditor(scene: $0).environment(hub).preferredColorScheme(.dark) }
     }
 
-    private func sceneKey(_ scene: TVScene) -> some View {
-        Button {
-            hub.buzz()
-            Task { await hub.run(scene) }
-        } label: {
-            VStack(spacing: 3) {
-                if hub.running == scene.id { ProgressView().tint(Look.mark) }
-                Text(scene.name).font(.system(size: 16, weight: .bold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+    private func sender(_ name: String, _ symbol: String, _ which: Sheet) -> some View {
+        Key(name: name, instant: false) { sheet = which } face: {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).frame(height: 24)
+                Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(Look.mark).padding(.horizontal, 8)
-            .frame(maxWidth: .infinity).frame(height: 76)
-            .background(RoundedRectangle(cornerRadius: 22).fill(Color(red: 0.25, green: 0.23, blue: 0.44)))
+            .foregroundStyle(Look.mark).frame(maxWidth: .infinity).frame(height: 76)
+            .lit(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+    }
+}
+
+/// A scene, drawn as the TVs will look when it is done.
+struct SceneTile: View {
+    @Environment(Hub.self) private var hub
+    let scene: TVScene
+    let change: (TVScene) -> Void
+
+    var body: some View {
+        Key(name: scene.name, instant: false) { Task { await hub.run(scene) } } face: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 7) {
+                    ForEach(scene.steps.filter { $0.power != .leave }.prefix(4)) { mini($0) }
+                    Spacer(minLength: 0)
+                    if hub.running == scene.id { ProgressView().tint(Look.mark) }
+                }
+                Spacer(minLength: 0)
+                Text(scene.name).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(Look.mark).padding(.horizontal, 17).padding(.vertical, 15)
+            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 94)
+            .lit(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .accessibilityHint(hub.summary(scene))
         .contextMenu {
             Text(hub.summary(scene))
-            Button("Change", systemImage: "pencil") { editing = scene }
+            Button("Change", systemImage: "pencil") { change(scene) }
             Button("Delete", systemImage: "trash", role: .destructive) { hub.delete(scene) }
         }
     }
 
-    private func sender(_ name: String, _ which: Sheet) -> some View {
-        Button { sheet = which } label: {
-            Text(name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Look.mark).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity).frame(height: 56).background(RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.20)))
+    private func mini(_ step: TVScene.Step) -> some View {
+        let name = step.app?.title ?? step.input?.title ?? (step.channel == nil ? "" : step.sky == true ? "Sky" : "Virgin")
+        let (main, second) = step.app.map { hub.light(for: .app($0)) } ?? Glow.known(name), shape = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        return ZStack {
+            Color.black
+            if step.power == .on {
+                LinearGradient(colors: [main.color, second.mixed(with: Glow(r: 0, g: 0, b: 0.05), 0.45).color], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let app = step.app { AppTile(app: app, side: 16) }
+                else if let channel = step.channel, !channel.isEmpty { Text(channel).font(.system(size: 11, weight: .bold).width(.expanded)) }
+                else if !name.isEmpty { Image(systemName: Display.symbol(for: name)).font(.system(size: 11, weight: .bold)) }
+            } else {
+                Image(systemName: "power").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.red)
+            }
         }
+        .frame(width: 48, height: 29).clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
+        .shadow(color: step.power == .on ? main.color.opacity(0.75) : .clear, radius: 9)
     }
 }
+
+extension TVScene.Step: Identifiable {}
 
 struct TVCard: View {
     @Environment(Hub.self) private var hub
@@ -68,20 +112,21 @@ struct TVCard: View {
                          ("bt_soundbar", "Bluetooth"), ("headphone", "Headphones")]
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 13) {
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(link.tv.name).font(.system(size: 20, weight: .bold)).foregroundStyle(Look.mark)
-                    Text(state).font(.system(size: 15)).foregroundStyle(Look.quiet)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(link.tv.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(Look.mark)
+                    Text(state).font(.system(size: 14)).foregroundStyle(Look.quiet).lineLimit(1)
                 }
                 Spacer()
                 Button {
                     hub.buzz()
                     if link.isOn { link.turnOff() } else { hub.wake(link) }
                 } label: {
-                    Image(systemName: "power").font(.system(size: 21, weight: .bold)).foregroundStyle(link.isOn ? Look.red : Look.mark)
-                        .frame(width: 50, height: 50).background(Circle().fill(Color(white: 0.24)))
+                    Image(systemName: "power").font(.system(size: 19, weight: .bold)).foregroundStyle(link.isOn ? Look.red : Look.mark)
+                        .frame(width: 46, height: 46).background(Circle().fill(.white.opacity(0.10)))
                 }
+                .buttonStyle(SinkStyle())
                 .accessibilityLabel(link.isOn ? "Turn \(link.tv.name) off" : "Turn \(link.tv.name) on")
             }
             if link.isOn {
@@ -104,22 +149,17 @@ struct TVCard: View {
                     }
                     .accessibilityHint("Turns only the picture off. The sound stays on.")
                 }
+                .buttonStyle(SinkStyle())
             }
         }
-        .padding(18)
-        .background(RoundedRectangle(cornerRadius: 30).fill(Color(white: 0.165)))
+        .padding(17)
+        .lit(RoundedRectangle(cornerRadius: 32, style: .continuous), touch: false)
         .task(id: link.foreground) { if link.isOn { await link.readPicture() } }
     }
 
     private var state: String {
         if let showing = link.liveBox?.showing, !showing.isEmpty { return showing }
-        switch link.state {
-        case .on: return link.showing.isEmpty ? "On" : link.showing
-        case .connecting: return "Connecting"
-        case .pairing: return "Choose Accept on the TV"
-        case .refused: return "Not allowed yet"
-        case .off, .standby: return Date() < link.wakingUntil ? "Waking" : "Off"
-        }
+        return link.caption
     }
 
     private var soundName: String {
@@ -137,13 +177,14 @@ struct TVCard: View {
     }
 
     private func tile(_ name: String, _ value: String, lit: Bool = false) -> some View {
-        VStack(spacing: 3) {
-            Text(name).font(.system(size: 13)).foregroundStyle(lit ? Look.ink : Look.quiet)
+        VStack(spacing: 2) {
+            Text(name).font(.system(size: 12)).foregroundStyle(lit ? Look.ink.opacity(0.75) : Look.quiet)
             Text(value).font(.system(size: 15, weight: .semibold)).foregroundStyle(lit ? Look.ink : Look.mark).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity).frame(height: 64)
-        .background(RoundedRectangle(cornerRadius: 18).fill(lit ? Look.tint : Color(white: 0.24)))
+        .frame(maxWidth: .infinity).frame(height: 54)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(lit ? hub.accent : .white.opacity(0.10)))
+        .contentShape(Rectangle())
     }
 }
 
@@ -175,8 +216,10 @@ struct VolumeBar: View {
     var body: some View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Color(white: 0.24)
-                Rectangle().fill(Color(red: 0.42, green: 0.39, blue: 0.75)).frame(width: space.size.width * CGFloat(now) / 100)
+                Color.white.opacity(0.10)
+                let (main, second) = hub.light(for: link.view)
+                Rectangle().fill(LinearGradient(colors: [second.mixed(with: main, 0.5).color, main.lighter(0.12).color], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: space.size.width * CGFloat(now) / 100).shadow(color: main.color.opacity(0.8), radius: 10).opacity(link.muted ? 0.3 : 0.9)
                 HStack {
                     Text(link.muted ? "Muted" : "Volume")
                     Spacer()
@@ -184,7 +227,7 @@ struct VolumeBar: View {
                 }
                 .font(.system(size: 16, weight: .semibold)).foregroundStyle(Look.mark).padding(.horizontal, 18)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 10)
@@ -207,7 +250,7 @@ struct VolumeBar: View {
                     }
             )
         }
-        .frame(height: 54)
+        .frame(height: 48)
         .accessibilityElement()
         .accessibilityLabel("\(link.tv.name) volume")
         .accessibilityValue("\(now)")
@@ -327,12 +370,12 @@ struct MessageSheet: View {
         VStack(spacing: 16) {
             Chooser()
             TextField("Dinner's ready", text: $text).focused($typing).submitLabel(.send).onSubmit(send)
-                .font(.system(size: 19)).padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.20)))
+                .font(.system(size: 19)).padding(14).background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.10)))
             Button(action: send) { Text("Show on the TV").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .tint(Look.tint).padding(20).padding(.top, 12)
+        .tint(hub.accent).padding(20).padding(.top, 12)
         .onAppear { typing = true }
         .presentationDetents([.height(230)]).presentationDragIndicator(.visible)
     }
@@ -355,7 +398,7 @@ struct YouTubeSheet: View {
             Chooser()
             HStack {
                 TextField("YouTube link", text: $text).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .font(.system(size: 17)).padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.20)))
+                    .font(.system(size: 17)).padding(14).background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.10)))
                 PasteButton(payloadType: String.self) { found in
                     Task { @MainActor in text = found.first ?? "" }
                 }
@@ -373,7 +416,7 @@ struct YouTubeSheet: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(TVScene.youTubeVideo(in: text) == nil)
         }
-        .tint(Look.tint).padding(20).padding(.top, 12)
+        .tint(hub.accent).padding(20).padding(.top, 12)
         .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
     }
 }

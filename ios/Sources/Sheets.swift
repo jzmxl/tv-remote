@@ -8,60 +8,92 @@ struct AppsSheet: View {
     @State private var search = ""
 
     var body: some View {
+        let apps = hub.apps.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
         NavigationStack {
-            List {
-                if search.isEmpty {
-                    ForEach(hub.active.filter { !$0.inputs.isEmpty }) { link in
-                        Section(link.tv.name + " inputs") {
-                            ForEach(link.inputs) { input in
-                                Button {
-                                    hub.buzz()
-                                    link.show(input)
-                                    dismiss()
-                                } label: {
-                                    HStack {
-                                        Label(input.title, systemImage: "cable.connector")
-                                        Spacer()
-                                        if link.foreground == input.appID { Image(systemName: "checkmark") }
-                                    }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if search.isEmpty {
+                        ForEach(hub.active.filter { !$0.inputs.isEmpty }) { link in
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(hub.active.count > 1 ? link.tv.name : "Inputs").font(.system(size: 17, weight: .semibold))
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                                    ForEach(link.inputs) { input in self.input(input, on: link) }
                                 }
-                                .foregroundStyle(input.connected ? Look.mark : Look.quiet)
                             }
                         }
                     }
-                }
-                Section("Apps") {
-                    ForEach(hub.apps.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { app in
-                        Button(app.title) {
-                            hub.buzz()
-                            hub.launch(app)
-                            dismiss()
+                    if !apps.isEmpty && search.isEmpty { Text("Apps").font(.system(size: 17, weight: .semibold)).padding(.bottom, -10) }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 4), spacing: 18) {
+                        ForEach(apps) { app in
+                            Button {
+                                hub.buzz()
+                                hub.launch(app)
+                                dismiss()
+                            } label: {
+                                VStack(spacing: 7) {
+                                    AppTile(app: app, side: 70)
+                                    Text(app.title).font(.system(size: 12, weight: .medium)).foregroundStyle(Look.mark).multilineTextAlignment(.center).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity).contentShape(Rectangle())
+                            }
+                            .buttonStyle(SinkStyle())
+                            .accessibilityLabel(app.title)
                         }
-                        .foregroundStyle(Look.mark)
                     }
-                    if hub.apps.isEmpty { Text("Turn a TV on to see its apps").foregroundStyle(Look.quiet) }
+                    if apps.isEmpty {
+                        Text(hub.apps.isEmpty ? "Turn a TV on to see its apps." : "No app with that name on the TV.").foregroundStyle(Look.quiet).frame(maxWidth: .infinity)
+                    }
                 }
+                .padding(20)
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an app")
             .navigationTitle("Apps and inputs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .tint(hub.accent)
+        .presentationDetents([.fraction(0.72), .large])
+    }
+
+    private func input(_ input: TVInput, on link: TVLink) -> some View {
+        let here = link.foreground == input.appID, light = Glow.known(input.title).0
+        return Button {
+            hub.buzz()
+            link.show(input)
+            dismiss()
+        } label: {
+            VStack(spacing: 7) {
+                Image(systemName: Display.symbol(for: input.title)).font(.system(size: 22, weight: .semibold)).frame(height: 26)
+                Text(input.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.white.opacity(input.connected ? 1 : 0.5)).padding(.horizontal, 6)
+            .frame(maxWidth: .infinity).frame(height: 78)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                shape.fill(.white.opacity(0.09))
+                shape.fill(LinearGradient(colors: [light.color.opacity(input.connected ? 0.50 : 0.12), light.color.opacity(0.06)], startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(here ? AnyShapeStyle(.white.opacity(0.95)) : AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)), lineWidth: here ? 2 : 0.8)
+            }
+        }
+        .buttonStyle(SinkStyle())
+        .accessibilityLabel(input.title)
+        .accessibilityAddTraits(here ? .isSelected : [])
     }
 }
 
 struct MoreKeys: View {
     @Environment(Hub.self) private var hub
+    @Binding var sheet: Sheet?
     private let colours: [(String, Color)] = [
-        ("RED", .red), ("GREEN", .green), ("YELLOW", .yellow), ("BLUE", .blue),
+        ("RED", Color(red: 1, green: 0.20, blue: 0.24)), ("GREEN", Color(red: 0.18, green: 0.80, blue: 0.38)),
+        ("YELLOW", Color(red: 1, green: 0.80, blue: 0.14)), ("BLUE", Color(red: 0.16, green: 0.46, blue: 1)),
     ]
     private let media = [
         ("Rewind", "backward.fill", "REWIND"), ("Play", "play.fill", "PLAY"), ("Pause", "pause.fill", "PAUSE"),
         ("Stop", "stop.fill", "STOP"), ("Fast forward", "forward.fill", "FASTFORWARD"),
     ]
     private let others = [
-        ("Exit", "EXIT"), ("Info", "INFO"), ("Subtitles", "CC"), ("Audio description", "AD"), ("Audio track", "SAP"),
+        ("TV settings", "MENU"), ("Info", "INFO"), ("Exit", "EXIT"), ("Subtitles", "CC"), ("Audio description", "AD"), ("Audio track", "SAP"),
         ("Text", "TELETEXT"), ("Record", "RECORD"), ("Recent apps", "RECENT"), ("Picture size", "ASPECT_RATIO"),
     ]
 
@@ -73,33 +105,47 @@ struct MoreKeys: View {
     }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             HStack(spacing: 12) {
                 ForEach(colours, id: \.0) { name, colour in
-                    Key(name: name.capitalized) { hub.press(name) } face: {
-                        Capsule().fill(colour).frame(maxWidth: .infinity).frame(height: 44)
+                    Key(name: name.capitalized, sinks: true) { hub.press(name) } face: {
+                        Capsule().fill(LinearGradient(colors: [colour, colour.mix(with: .black, by: 0.35)], startPoint: .top, endPoint: .bottom))
+                            .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                            .shadow(color: colour.opacity(0.45), radius: 10).frame(maxWidth: .infinity).frame(height: 44)
                     }
                 }
             }
             HStack(spacing: 10) {
                 ForEach(media, id: \.2) { name, symbol, key in
-                    Key(name: name) { hub.press(key) } face: {
-                        Symbol(name: symbol, size: 18).frame(maxWidth: .infinity).frame(height: 52).background(Raised(shape: RoundedRectangle(cornerRadius: 18)))
-                    }
+                    Key(name: name, sinks: true) { hub.press(key) } face: { Symbol(name: symbol, size: 19).modifier(SheetKey(height: 54)) }
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(boxKeys + others, id: \.1) { name, key in
-                    Key(name: name) { hub.press(key) } face: {
-                        Text(name).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(Look.mark)
-                            .frame(maxWidth: .infinity).frame(height: 54).background(Raised(shape: RoundedRectangle(cornerRadius: 18)))
-                    }
+                    Key(name: name, sinks: true) { hub.press(key) } face: { word(name) }
                 }
+                Key(name: "Speak", instant: false, sinks: true) { sheet = .voice } face: { word("Speak") }
+                Key(name: "Keyboard", instant: false, sinks: true) { sheet = .keyboard } face: { word("Keyboard") }
             }
         }
-        .padding(20).padding(.top, 14)
-        .presentationDetents([.height(400 + 64 * CGFloat(boxKeys.count / 3))])
+        .padding(20).padding(.top, 16)
+        .presentationDetents([.height(446 + 64 * CGFloat(boxKeys.count / 3))])
         .presentationDragIndicator(.visible)
+    }
+
+    private func word(_ name: String) -> some View {
+        Text(name).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(Look.mark).padding(.horizontal, 4).modifier(SheetKey(height: 54))
+    }
+}
+
+/// A key on a sheet, which is glass already.
+struct SheetKey: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        content.frame(maxWidth: .infinity).frame(height: height)
+            .background(shape.fill(.white.opacity(0.10)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
     }
 }
 
@@ -115,7 +161,7 @@ struct KeyboardSheet: View {
                 .font(.system(size: 15)).foregroundStyle(Look.quiet)
             HStack {
                 TextField("Type here", text: $text).focused($typing).autocorrectionDisabled().submitLabel(.go)
-                    .font(.system(size: 19)).padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.20)))
+                    .font(.system(size: 19)).padding(14).background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.10)))
                     .onSubmit {
                         hub.active.forEach { $0.enterText() }
                         dismiss()
@@ -237,7 +283,7 @@ struct VoiceSheet: View {
                 .buttonStyle(.bordered)
             }
         }
-        .controlSize(.large).tint(Look.tint)
+        .controlSize(.large).tint(hub.accent)
         .padding(24)
         .task {
             hub.pauseVolumeButtons()
@@ -303,7 +349,7 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(Look.tint)
+        .tint(hub.accent)
     }
 
     /// Keeps the current choice in the list, even while its TV is off.

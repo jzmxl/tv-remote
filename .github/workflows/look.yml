@@ -1,42 +1,48 @@
 name: Look
-# Pictures of every screen on an iPhone 18 Pro Max, without making a release.
+# Pictures of every screen on a new iPhone, without making a release.
 on:
   push: { branches: [v2] }
 permissions: { contents: read }
 concurrency: { group: "look-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { runner: [xcode-27, macos-26] } }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          xcodebuild -version; sysctl -n hw.ncpu
-          curl -sSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q x.zip -d /tmp/xg && /tmp/xg/xcodegen/bin/xcodegen --version
-          python3 -m venv venv && venv/bin/pip install -q websockets aiohttp
-          xcrun simctl list devices available | grep -E "iOS|Pro Max"
+          (curl -sSL -o x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q x.zip -d /tmp/xg) &
+          (python3 -m venv venv && venv/bin/pip install -q websockets aiohttp) &
+          (xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])" > id.txt; xcrun simctl boot "$(cat id.txt)") &
+          wait
       - name: Build
         run: |
           (cd ios && /tmp/xg/xcodegen/bin/xcodegen generate -q)
           set -o pipefail
           cd ios && xcodebuild -project TVRemote.xcodeproj -scheme TVRemote -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|warning: |BUILD|\*\*" | sort -u | head -80
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|warning: |BUILD" | sort -u | head -120
       - name: Pictures
         run: |
-          sudo ifconfig lo0 alias 127.0.0.2
+          for n in 2 6; do sudo ifconfig lo0 alias 127.0.0.$n; done
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=tv -keyout key.pem -out cert.pem 2>/dev/null
-          mkdir -p out; touch 1.log 2.log
-          nohup venv/bin/python test/fake_tv.py 127.0.0.1 1.log > a.txt 2>&1 &
-          nohup venv/bin/python test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem > b.txt 2>&1 &
-          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'Pro Max' in d['name']][-1])")
-          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b | tail -1
+          mkdir -p out; touch 1.log 2.log 6.log; T=venv/bin/python
+          nohup $T test/fake_tv.py 127.0.0.1 1.log --app org.jellyfin.webos --volume 13 --no-typing > a.txt 2>&1 &
+          nohup $T test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem --app com.webos.app.hdmi2 --volume 24 --no-typing > b.txt 2>&1 &
+          nohup $T test/fake_sky.py 127.0.0.6 6.log > e.txt 2>&1 &
+          ID=$(cat id.txt); xcrun simctl bootstatus "$ID" -b | tail -1
+          xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4
           xcrun simctl install "$ID" ios/sim/Build/Products/Debug-iphonesimulator/TVRemote.app
-          for s in remote quick settings; do
-            xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.tvremote -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 12
-            xcrun simctl io "$ID" screenshot out/$s.png
-          done
+          shot() { name=$1; wait=$2; shift 2; xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.tvremote "$@" > /dev/null; sleep $wait; xcrun simctl io "$ID" screenshot out/$name.png 2>/dev/null; }
+          B="-testTVs 127.0.0.1,127.0.0.2 -testSky 127.0.0.6"
+          shot warm 14 $B -testScreen remote
+          shot remote 9 $B -testScreen remote
+          shot single 9 $B -testScreen remote -testChosen 1
+          shot numbers 9 $B -testScreen numbers -testKeys 4,0
+          for s in touchpad quick apps more settings; do shot $s 9 $B -testScreen $s; done
+          shot off 12 -testTVs 127.0.0.8,127.0.0.9
+          shot lone 9 -testTVs 127.0.0.1 -testScreen remote
+          cat a.txt b.txt e.txt | tail -20; xcrun simctl spawn "$ID" log show --last 3m --predicate 'process == "TVRemote" && messageType >= 16' --style compact | tail -30 || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "look-${{ matrix.runner }}", path: out }
+        with: { name: look, path: out }

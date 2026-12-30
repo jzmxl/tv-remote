@@ -74,6 +74,8 @@ final class TVLink: Identifiable {
     private(set) var foreground = ""
     private(set) var apps: [TVApp] = []
     private(set) var inputs: [TVInput] = []
+    /// Where the TV keeps each app's icon, by the app's id.
+    private(set) var icons: [String: String] = [:]
     private(set) var soundOutput = ""
     private(set) var pictureMode = ""
     private(set) var screenOff = false
@@ -89,6 +91,8 @@ final class TVLink: Identifiable {
     @ObservationIgnored weak var virgin: VirginAccount?
     @ObservationIgnored private var menuUntil = Date.distantPast
     @ObservationIgnored var saved: ((SavedTV) -> Void)?
+    /// Called once the TV has listed its apps and their icons.
+    @ObservationIgnored var listed: (() -> Void)?
     @ObservationIgnored private let open: WireOpener
     @ObservationIgnored private var main: (any Wire)?
     @ObservationIgnored private var pointer: (any Wire)?
@@ -319,6 +323,8 @@ final class TVLink: Identifiable {
                 return TVApp(id: id, title: title)
             }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            icons = list.reduce(into: [:]) { found, item in if let id = item["id"] as? String { found[id] = Self.icon(in: item) } }
+            listed?()
         }
         if let list = try? await request("tv/getExternalInputList")["devices"] as? [[String: Any]] {
             inputs = list.compactMap { item in
@@ -332,6 +338,16 @@ final class TVLink: Identifiable {
             let macs = ["wiredInfo", "wifiInfo"].compactMap { (info[$0] as? [String: Any])?["macAddress"] as? String }
             if !macs.isEmpty { tv.macs = macs }
         }
+    }
+
+    /// The path of the biggest icon that can be fetched. Some are files inside the TV, which can't be.
+    nonisolated static func icon(in item: [String: Any]) -> String? {
+        for size in ["extraLargeIcon", "largeIcon", "mediumLargeIcon", "icon"] {
+            if let address = item[size] as? String, address.hasPrefix("http"), let parts = URLComponents(string: address), parts.path.count > 1 {
+                return parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
+            }
+        }
+        return nil
     }
 
     private func readPower(_ payload: [String: Any]) {

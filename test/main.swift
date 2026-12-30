@@ -221,6 +221,8 @@ problems = await TVScene(name: "Match", steps: [.init(id: one.id, power: .on, vo
 await until("scene: wakes a TV, picks an input and a box channel") { problems.isEmpty && two.showing == "PS5" && virgin.boxes[0].showing == "501 Sky Sports" }
 problems = await TVScene(name: "Odd", steps: [.init(id: two.id, power: .on, app: TVApp(id: "nope", title: "Nope"))]).run(on: [one, two]) { $0.wake() }
 await until("scene: a missing app is reported") { problems == ["Bedroom doesn't have Nope"] }
+await until("the biggest icon that can be fetched is found for each app") { one.icons["netflix"] == "/icons/netflix.png" && one.icons.count == 8 }
+
 // Sky Q
 let skyFound = await SkyLink.identify("127.0.0.6"), miniFound = await SkyLink.identify("127.0.0.7"), noSky = await SkyLink.identify("127.0.0.9")
 await until("Sky: a main box and a Mini are told apart") { skyFound?.name == "Sky Q main box" && miniFound?.name == "Sky Q Mini" && noSky == nil }

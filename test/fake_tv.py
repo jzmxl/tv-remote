@@ -5,17 +5,20 @@
 Listens on wss 3001 when a certificate is given, or else on ws 3000. Everything it is told goes in LOG,
 one line each. --modern turns down the signed registration, as newer TVs do.
 """
-import argparse, asyncio, json, ssl, urllib.request
+import argparse, asyncio, json, pathlib, ssl, urllib.request
 import websockets
+from websockets.datastructures import Headers
+from websockets.http11 import Response
 
 p = argparse.ArgumentParser()
 p.add_argument("host"); p.add_argument("log")
 p.add_argument("--cert", nargs=2); p.add_argument("--modern", action="store_true")
 p.add_argument("--refuse", action="store_true"); p.add_argument("--name", default="Test TV")
+p.add_argument("--app", default="com.webos.app.hdmi3"); p.add_argument("--volume", type=int, default=12); p.add_argument("--no-typing", action="store_true")
 a = p.parse_args()
 scheme, port = ("wss", 3001) if a.cert else ("ws", 3000)
 KEY = "key-" + a.host
-volume, muted, power, app, text = 12, False, "Active", "com.webos.app.hdmi3", ""
+volume, muted, power, app, text = a.volume, False, "Active", a.app, ""
 sound, picture, alert = "tv_speaker", "cinema", None
 followers = []  # (socket, id, uri)
 
@@ -33,7 +36,7 @@ def status(uri):
     if uri.endswith("audio/getVolume"): return {"volumeStatus": {"volume": volume, "muteStatus": muted}}
     if uri.endswith("getSoundOutput"): return {"soundOutput": sound}
     if uri.endswith("getForegroundAppInfo"): return {"appId": app}
-    if uri.endswith("registerRemoteKeyboard"): return {"currentWidget": {"focus": True}}
+    if uri.endswith("registerRemoteKeyboard"): return {"currentWidget": {"focus": not a.no_typing}}
     return {}
 
 
@@ -64,7 +67,10 @@ async def answer(ws, m):
         followers.append((ws, m["id"], uri))
         extra = status(uri)
     elif uri.endswith("getPointerInputSocket"): extra = {"socketPath": f"{scheme}://{a.host}:{port}/keys"}
-    elif uri.endswith("listLaunchPoints"): extra = {"launchPoints": [{"title": t, "id": i} for t, i in (x.split(":") for x in APPS)]}
+    elif uri.endswith("listLaunchPoints"):
+        # A real TV gives some icons as files inside itself, and calls itself by a name that only it knows.
+        extra = {"launchPoints": [{"title": t, "id": i, "largeIcon": f"/usr/palm/applications/{i}/large.png",
+                                   "icon": f"http://lgsmarttv.lan:3000/icons/{i}.png"} for t, i in (x.split(":") for x in APPS)]}
     elif uri.endswith("getExternalInputList"):
         extra = {"devices": [{"id": f"HDMI_{n}", "label": l, "appId": f"com.webos.app.hdmi{n}", "connected": c}
                              for n, l, c in [(1, "PS5", True), (2, "Sky Q", False), (3, "Virgin TV", True)]]}
@@ -100,6 +106,15 @@ async def answer(ws, m):
     await ws.send(json.dumps({"id": m["id"], "type": "error" if failed else "response",
                               "payload": {"returnValue": not failed, **({} if failed else extra)}}))
     if m["type"] == "request": await tell_followers()
+
+
+def icons(_, request):
+    """The TV also hands out its apps' icons, on the same port."""
+    if not request.path.startswith("/icons/"): return None
+    file = pathlib.Path(__file__).parent / "icons" / pathlib.PurePosixPath(request.path).name
+    if not file.exists(): return Response(404, "Not Found", Headers({"Content-Length": "0"}), b"")
+    body = file.read_bytes()
+    return Response(200, "OK", Headers({"Content-Type": "image/png", "Content-Length": str(len(body)), "Connection": "close"}), body)
 
 
 async def serve(ws):
@@ -144,7 +159,7 @@ async def main():
     if a.cert:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(*a.cert)
-    async with websockets.serve(serve, a.host, port, ssl=tls):
+    async with websockets.serve(serve, a.host, port, ssl=tls, process_request=icons):
         print("ready", flush=True)
         await asyncio.Future()
 

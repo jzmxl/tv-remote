@@ -18,8 +18,13 @@ final class Hub {
     var flipWheel: Bool { didSet { UserDefaults.standard.set(flipWheel, forKey: "flipWheel") } }
     /// A short message shown above the remote for a few seconds.
     private(set) var note = ""
+    /// The channel number being typed, shown on the TVs' little screens.
+    private(set) var typed = ""
+    /// Goes up with every key press.
+    var pulse = 0
 
     @ObservationIgnored private var noteTask: Task<Void, Never>?
+    @ObservationIgnored private var typedTask: Task<Void, Never>?
     @ObservationIgnored private let testing: Bool
     @ObservationIgnored private let buttons = VolumeButtons()
     @ObservationIgnored private var inFront = false
@@ -47,7 +52,8 @@ final class Hub {
             testing = true
             let names = ["Living Room", "Bedroom"]
             links = hosts.split(separator: ",").enumerated().map { makeLink(SavedTV(name: names[$0.offset % 2], host: String($0.element))) }
-            chosen = Set(links.map(\.id))
+            chosen = Set(links.prefix(store.object(forKey: "testChosen") as? Int ?? Int(store.string(forKey: "testChosen") ?? "") ?? 9).map(\.id))
+            if let box = store.string(forKey: "testSky") { links.last?.tv.sky = SavedBox(id: box, input: "com.webos.app.hdmi2") }
         } else {
             testing = false
             links = (read("tvs") as [SavedTV]? ?? []).map(makeLink)
@@ -66,6 +72,7 @@ final class Hub {
         let link = TVLink(tv, open: PlainWire.open)
         link.virgin = virgin
         link.saved = { [weak self] _ in self?.saveTVs() }
+        link.listed = { [weak link] in if let link { IconStore.shared.load(link.icons, from: link.tv.host) } }
         return link
     }
 
@@ -106,12 +113,50 @@ final class Hub {
     /// The microphone needs the phone's sound to itself for a moment.
     func pauseVolumeButtons() { buttons.stop() }
 
-    /// Adds a TV to the ones being controlled, or takes it away. One always stays chosen.
+    /// Turns a TV to face you, or away. One always faces you, so turning the last one away brings the next one round.
     func toggle(_ link: TVLink) {
-        if chosen == [link.id] { return }
-        if chosen.contains(link.id) { chosen.remove(link.id) } else { chosen.insert(link.id) }
+        if chosen == [link.id] {
+            guard links.count > 1, let index = links.firstIndex(where: { $0.id == link.id }) else { return }
+            chosen = [links[(index + 1) % links.count].id]
+        } else if chosen.contains(link.id) {
+            chosen.remove(link.id)
+        } else {
+            chosen.insert(link.id)
+        }
         saveTVs()
     }
+
+    // MARK: Light
+
+    /// What each TV gives off. Only the ones that are on and facing you light the room.
+    var lamps: [Lamp] {
+        zip(links, Stage.screens(links.count)).map { link, spot in
+            let (main, second) = light(for: link.view)
+            return Lamp(id: link.id, x: spot.midX, glow: main, second: second, level: link.view.isLit && chosen.contains(link.id) ? 1 : 0)
+        }
+    }
+
+    func light(for view: Showing) -> (Glow, Glow) {
+        switch view {
+        case .app(let app): art(for: app).map { ($0.main, $0.second) } ?? Glow.known(app.title)
+        case .input(let title): Glow.known(title)
+        case .channel(_, _, let brand): Glow.known(brand)
+        default: Glow.known("")
+        }
+    }
+
+    func art(for app: TVApp) -> IconStore.Art? {
+        let store = IconStore.shared.art
+        if let art = store[app.id] { return art }
+        // The same app can have another id on another TV.
+        return links.lazy.flatMap(\.apps).first { store[$0.id] != nil && $0.title.caseInsensitiveCompare(app.title) == .orderedSame }.flatMap { store[$0.id] }
+    }
+
+    /// The light in the room, pale enough to write with.
+    var accent: Color { lamps.light(at: CGPoint(x: 220, y: 300)).glow.lighter(0.35).color }
+
+    /// The volume of each TV being controlled.
+    var levels: [Int] { active.filter(\.isOn).compactMap(\.volume) }
 
     /// Pairs up the box and the TV by themselves when there is only one way to do it.
     func assignBox() {
@@ -146,7 +191,16 @@ final class Hub {
 
     // MARK: Keys
 
-    func press(_ button: String) { send { $0.press(button) } }
+    func press(_ button: String) {
+        send { $0.press(button) }
+        guard button.count == 1, button.first?.isNumber == true else { return }
+        typed = String((typed + button).suffix(4))
+        typedTask?.cancel()
+        typedTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { typed = "" }
+        }
+    }
     func click() { send { $0.click() } }
     func move(_ x: Int, _ y: Int) { active.forEach { $0.move(x, y) } }
     func scroll(_ steps: Int) { active.forEach { $0.scroll(steps * (flipWheel ? -10 : 10)) } }

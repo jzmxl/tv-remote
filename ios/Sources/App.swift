@@ -14,11 +14,15 @@ struct TVRemoteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Root().environment(hub).preferredColorScheme(.dark).tint(Look.tint)
+            Root().environment(hub).preferredColorScheme(.dark).tint(Look.tint).task { await IconStore.shared.restore() }
         }
         .onChange(of: phase, initial: true) { _, now in
             // iOS cuts connections in the background, so close them cleanly and reopen on return.
-            if now == .active { hub.connect() } else if now == .background { hub.disconnect() }
+            switch now {
+            case .active: hub.connect(); Tilt.shared.start()
+            case .background: hub.disconnect(); Tilt.shared.stop()
+            default: break
+            }
         }
     }
 }
@@ -28,31 +32,44 @@ enum Sheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-enum Page { case remote, touchpad, quick }
-
 struct Root: View {
     @Environment(Hub.self) private var hub
     @State private var sheet: Sheet?
     @State private var page = Page.remote
+    /// The TV whose settings were asked for by holding it.
+    @State private var asked: TVLink?
 
     var body: some View {
         ZStack {
             Look.back.ignoresSafeArea()
-            RadialGradient(colors: [Look.glow, .clear], center: .init(x: 0.1, y: 0.45), startRadius: 10, endRadius: 420).ignoresSafeArea()
             if hub.links.isEmpty {
                 Setup()
             } else {
-                remote
+                GeometryReader { space in
+                    let scale = min(space.size.width / Stage.size.width, space.size.height / Stage.size.height)
+                    Stage(page: $page, sheet: $sheet) { asked = $0; sheet = .settings }
+                        .scaleEffect(scale, anchor: .top)
+                        .frame(width: space.size.width, height: space.size.height, alignment: .top)
+                }
+                // The bar may use some of the space around the home indicator.
+                .padding(.bottom, -12)
+                .onChange(of: hub.active.reduce(0) { $0 + ($1.sky?.missed ?? 0) }) { old, now in
+                    if now > old { hub.say("The Sky box didn't answer") }
+                }
+                .onChange(of: hub.virgin.boxes.count + hub.links.reduce(0) { $0 + $1.inputs.count }) { hub.assignBox() }
             }
         }
+        .overlay(alignment: .top) { note }
+        .animation(.bouncy(duration: 0.4), value: hub.note)
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
                 case .apps: AppsSheet()
-                case .more: MoreKeys()
+                case .more: MoreKeys(sheet: $sheet)
                 case .voice: VoiceSheet()
                 case .keyboard: KeyboardSheet()
-                case .settings: SettingsSheet()
+                case .settings:
+                    if let asked { OneTV(link: asked).onDisappear { self.asked = nil } } else { SettingsSheet() }
                 case .message: MessageSheet()
                 case .youtube: YouTubeSheet()
                 case .photos: PhotosSheet()
@@ -69,7 +86,7 @@ struct Root: View {
             for _ in 0..<120 where !hub.links.allSatisfy(\.isOn) || hub.apps.isEmpty {
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            page = screen == "touchpad" ? .touchpad : screen == "quick" ? .quick : .remote
+            page = Page.allCases.first { $0.name.lowercased() == screen } ?? .remote
             sheet = screen.flatMap(Sheet.init(rawValue:))
             if start.bool(forKey: "testCommands") { await tryCommands() }
             for key in (keys ?? "").split(separator: ",") {
@@ -104,72 +121,22 @@ struct Root: View {
         hub.sendMessage("All done")
     }
 
-    private var remote: some View {
-        VStack(spacing: 10) {
-            if page != .quick { Chooser { sheet = .settings }.padding(.horizontal, 16) }
-            ForEach(hub.active.filter { $0.state == .pairing || $0.state == .refused }) { PairingNote(link: $0) }
-            GeometryReader { space in
-                switch page {
-                case .touchpad: Touchpad()
-                case .quick: QuickView(sheet: $sheet)
-                case .remote:
-                    let scale = min(space.size.width / (Handset.size.width + 24), space.size.height / Handset.size.height)
-                    Handset(sheet: $sheet)
-                        .scaleEffect(scale)
-                        .frame(width: space.size.width, height: space.size.height)
-                }
-            }
-            .overlay(alignment: .top) {
-                if !hub.note.isEmpty {
-                    Text(hub.note).font(.system(size: 15, weight: .medium)).multilineTextAlignment(.center)
-                        .foregroundStyle(Look.ink).padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 22).fill(Look.tint)).padding(.horizontal, 24)
-                        .transition(.move(edge: .top).combined(with: .opacity)).allowsHitTesting(false)
-                }
-            }
-            .animation(.snappy, value: hub.note)
-            .onChange(of: hub.active.reduce(0) { $0 + ($1.sky?.missed ?? 0) }) { old, now in
-                if now > old { hub.say("The Sky box didn't answer") }
-            }
-            .onChange(of: hub.virgin.boxes.count + hub.links.reduce(0) { $0 + $1.inputs.count }) { hub.assignBox() }
-            bar
-        }
-        .padding(.top, 6)
-    }
-
-    private var bar: some View {
-        HStack(spacing: 6) {
-            tab("Remote", "av.remote", on: page == .remote) { page = .remote }
-            tab("Touchpad", "hand.draw", on: page == .touchpad) { page = .touchpad }
-            tab("Keyboard", "keyboard", on: false, dot: hub.active.contains(where: \.wantsText)) { sheet = .keyboard }
-            tab("Apps", "square.grid.2x2", on: false) { sheet = .apps }
-            tab("Quick", "bolt.fill", on: page == .quick) { page = .quick }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    private func tab(_ name: String, _ symbol: String, on: Bool, dot: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button {
-            hub.buzz(.light)
-            action()
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(height: 23)
-                    .overlay(alignment: .topTrailing) {
-                        // The TV is waiting for text.
-                        if dot { Circle().fill(Look.red).frame(width: 9, height: 9).offset(x: 6, y: -1) }
-                    }
-                Text(name).font(.system(size: 12, weight: .medium))
-            }
-            .foregroundStyle(on ? Look.tint : Look.quiet).frame(maxWidth: .infinity).frame(height: 48).contentShape(Rectangle())
+    /// A short message that drops down from the top.
+    @ViewBuilder
+    private var note: some View {
+        if !hub.note.isEmpty {
+            Text(hub.note).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(Look.mark)
+                .padding(.horizontal, 20).padding(.vertical, 13)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.horizontal, 28).padding(.top, 4)
+                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.8, anchor: .top))).allowsHitTesting(false)
         }
     }
 }
 
-/// Which TVs the keys go to.
+/// Which TVs something goes to, for the sheets that cover the TVs themselves.
 struct Chooser: View {
     @Environment(Hub.self) private var hub
-    var settings: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -186,32 +153,27 @@ struct Chooser: View {
                     .foregroundStyle(on ? Look.ink : Look.mark)
                     .frame(maxWidth: .infinity).frame(height: 46)
                     .padding(.horizontal, 6)
-                    .background(Capsule().fill(on ? Look.tint : Color(white: 0.20)))
+                    .background(Capsule().fill(on ? hub.accent : .white.opacity(0.12)))
                 }
+                .buttonStyle(SinkStyle())
                 .accessibilityLabel(link.tv.name)
                 .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            if let settings {
-                Button(action: settings) {
-                    Symbol(name: "slider.horizontal.3", size: 18).frame(width: 46, height: 46).background(Circle().fill(Color(white: 0.20)))
-                }
-                .accessibilityLabel("App settings")
             }
         }
     }
 }
 
-struct PairingNote: View {
+/// The settings of one TV, reached by holding it.
+private struct OneTV: View {
+    @Environment(Hub.self) private var hub
+    @Environment(\.dismiss) private var dismiss
     let link: TVLink
     var body: some View {
-        HStack {
-            Text(link.state == .pairing ? "Choose Accept on the \(link.tv.name) TV" : "\(link.tv.name) said no to this phone")
-                .font(.system(size: 15, weight: .medium)).foregroundStyle(Look.mark)
-            Spacer()
-            if link.state == .refused { Button("Ask again") { link.restart() }.font(.system(size: 15, weight: .semibold)) }
+        NavigationStack {
+            TVSettings(link: link).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.20))).padding(.horizontal, 16)
+        .tint(hub.accent)
     }
 }
 
@@ -225,6 +187,7 @@ struct Setup: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                SetupPicture(names: found.map(\.name), looking: looking).frame(maxWidth: .infinity)
                 Text("Add your TVs").font(.system(size: 32, weight: .bold))
                 Text("Turn each TV on and keep this phone on the same Wi-Fi. When you add one, choose Accept on its screen.")
                     .font(.system(size: 17)).foregroundStyle(Look.quiet)
@@ -239,7 +202,7 @@ struct Setup: View {
                             Spacer()
                             Text(added ? "Added" : "Add").font(.system(size: 16, weight: .semibold))
                         }
-                        .padding(18).background(RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.20)))
+                        .padding(18).glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }
                     .disabled(added)
                 }
@@ -254,7 +217,7 @@ struct Setup: View {
                 }
                 HStack {
                     TextField("TV address, like 192.168.1.20", text: $address).keyboardType(.decimalPad)
-                        .padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.17)))
+                        .padding(15).background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.10)))
                     Button("Add") {
                         hub.add(name: "TV \(hub.links.count + 1)", host: address, uuid: nil)
                         address = ""
@@ -276,5 +239,33 @@ struct Setup: View {
         for tv in found where hub.links.contains(where: { $0.tv.uuid == tv.uuid && $0.tv.host != tv.host }) {
             hub.add(name: tv.name, host: tv.host, uuid: tv.uuid)
         }
+    }
+}
+
+/// A TV in the dark that lights up once one is found.
+private struct SetupPicture: View {
+    let names: [String]
+    let looking: Bool
+
+    var body: some View {
+        let lit = !names.isEmpty, size = CGSize(width: 214, height: 123)
+        ZStack {
+            RoundedRectangle(cornerRadius: 30).fill(Glow.calm.color).frame(width: size.width + 30, height: size.height + 24).blur(radius: 40).opacity(lit ? 0.8 : 0.10)
+            ZStack {
+                Color.black
+                ZStack {
+                    LinearGradient(colors: [Glow.calm.lighter(0.2).color, Color(.displayP3, red: 0.10, green: 0.45, blue: 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Text(names.count > 1 ? "\(names.count) TVs" : names.first ?? "").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).padding(10)
+                }
+                .modifier(Tube(amount: lit ? 1 : 0)).animation(.easeOut(duration: 0.6), value: lit)
+                if !lit && looking {
+                    Capsule().fill(.white).frame(width: 90, height: 1.5).shadow(color: .white, radius: 5)
+                        .phaseAnimator([0.12, 0.75]) { line, strength in line.opacity(strength) } animation: { _ in .easeInOut(duration: 0.8) }
+                }
+            }
+            .frame(width: size.width, height: size.height).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.26), lineWidth: 0.8))
+        }
+        .frame(height: 190).accessibilityHidden(true)
     }
 }
