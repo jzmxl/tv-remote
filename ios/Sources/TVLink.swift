@@ -23,22 +23,25 @@ struct SavedTV: Codable, Identifiable, Equatable, Sendable {
     /// Newer TVs turn down the signed registration and want the plain one.
     var unsigned = false
     var uuid: String?
-    var box: SavedBox?
+    /// Not called "box": version 1.1 saved something else under that name.
+    var virgin: SavedBox?
 }
 
-/// A TiVo box on one of the TV's inputs.
+/// Which Virgin box is on one of the TV's inputs.
 struct SavedBox: Codable, Equatable, Sendable {
-    var host: String
+    var id: String
     /// The app id of the input that it is plugged into.
     var input: String?
-    /// Send the arrows, OK and Back to the box too, for TVs that don't pass them on.
-    var arrows = false
+    /// Send the arrows, OK and Back to the box too. A 360 box ignores them from the TV.
+    var arrows = true
 }
 
 /// One open WebSocket. Sends keep their order; a failed send closes the wire, so `receive` throws.
 protocol Wire: AnyObject, Sendable {
     func send(_ text: String)
     func receive() async throws -> String
+    func send(_ data: Data)
+    func receiveData() async throws -> Data
     func ping()
     func close()
 }
@@ -65,13 +68,14 @@ final class TVLink: Identifiable {
     private(set) var screenOff = false
     /// Set once this TV has turned down a picture change, so the app can stop offering it.
     private(set) var pictureLocked = false
-    private(set) var box: BoxLink?
     /// True while a text box is selected on the TV.
     private(set) var wantsText = false
     private(set) var wakingUntil = Date.distantPast
 
     var tv: SavedTV { didSet { if tv != oldValue { saved?(tv) } } }
 
+    @ObservationIgnored weak var virgin: VirginAccount?
+    @ObservationIgnored private var menuUntil = Date.distantPast
     @ObservationIgnored var saved: ((SavedTV) -> Void)?
     @ObservationIgnored private let open: WireOpener
     @ObservationIgnored private var main: (any Wire)?
@@ -104,7 +108,6 @@ final class TVLink: Identifiable {
         run += 1
         let mine = run
         if state != .off { state = .connecting }
-        startBox()
         loop = Task { [weak self] in await self?.keepConnected(mine) }
     }
 
@@ -113,41 +116,33 @@ final class TVLink: Identifiable {
         loop?.cancel()
         loop = nil
         hangUp()
-        box?.stop()
-    }
-
-    private func startBox() {
-        if box?.host != tv.box?.host {
-            box?.stop()
-            box = tv.box.map { BoxLink($0.host, open: open) }
-        }
-        box?.start()
-    }
-
-    /// Saves which box is on this TV, or none.
-    func setBox(_ new: SavedBox?) {
-        tv.box = new
-        findBoxInput()
-        startBox()
-    }
-
-    private func findBoxInput() {
-        guard tv.box != nil, tv.box?.input == nil else { return }
-        tv.box?.input = inputs.first { input in
-            ["virgin", "tivo", "v6"].contains { input.title.lowercased().contains($0) }
-        }?.appID
-    }
-
-    /// The box, if it is connected and it is what the TV is showing.
-    var liveBox: BoxLink? {
-        guard let box, box.connected, isOn, !foreground.isEmpty, foreground == tv.box?.input else { return nil }
-        return box
     }
 
     func restart() {
         stop()
         state = .connecting
         start()
+    }
+
+    /// The box, if it can be reached and it is what the TV is showing.
+    var liveBox: VirginAccount.Box? {
+        guard let set = tv.virgin, let virgin, virgin.state == .ready, isOn, !foreground.isEmpty, foreground == set.input,
+              let box = virgin.box(set.id), box.power != .off else { return nil }
+        return box
+    }
+
+    /// The input that looks like a Virgin box, by its name.
+    var virginInput: TVInput? { inputs.first { $0.title.lowercased().contains("virgin") } }
+
+    /// Changes the box's channel, waking the box first if it is asleep.
+    func tune(_ channel: String) async -> Bool {
+        guard await TVScene.wait(12, until: { liveBox != nil }), let box = liveBox, let virgin else { return false }
+        if box.power == .standby {
+            virgin.press("Power", on: box.id)
+            guard await TVScene.wait(12, until: { liveBox?.power == .on }) else { return false }
+        }
+        virgin.tune(channel, on: box.id)
+        return true
     }
 
     private func keepConnected(_ mine: Int) async {
@@ -288,7 +283,6 @@ final class TVLink: Identifiable {
                 return TVInput(id: id, title: item["label"] as? String ?? id, appID: item["appId"] as? String ?? "",
                                connected: item["connected"] as? Bool ?? false)
             }
-            findBoxInput()
         }
         await readPicture()
         if let info = try? await request("com.webos.service.connectionmanager/getinfo") {
@@ -358,8 +352,12 @@ final class TVLink: Identifiable {
     }
 
     func press(_ button: String) {
-        if let live = liveBox, let code = BoxLink.code(for: button, arrows: tv.box?.arrows == true) {
-            live.press(code)
+        // The TV's own menu opens over the box's picture, and then the arrows belong to the menu.
+        if ["MENU", "QMENU"].contains(button) { menuUntil = Date().addingTimeInterval(15) }
+        let inMenu = Date() < menuUntil && ["UP", "DOWN", "LEFT", "RIGHT", "ENTER", "BACK"].contains(button)
+        if inMenu { menuUntil = Date().addingTimeInterval(15) }
+        if !inMenu, let live = liveBox, let key = VirginAccount.key(for: button, arrows: tv.virgin?.arrows == true) {
+            virgin?.press(key, on: live.id)
         } else {
             pressOnTV(button)
         }

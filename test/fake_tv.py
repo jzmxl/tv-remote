@@ -11,7 +11,7 @@ import websockets
 p = argparse.ArgumentParser()
 p.add_argument("host"); p.add_argument("log")
 p.add_argument("--cert", nargs=2); p.add_argument("--modern", action="store_true")
-p.add_argument("--box"); p.add_argument("--refuse", action="store_true"); p.add_argument("--name", default="Test TV")
+p.add_argument("--refuse", action="store_true"); p.add_argument("--name", default="Test TV")
 a = p.parse_args()
 scheme, port = ("wss", 3001) if a.cert else ("ws", 3000)
 KEY = "key-" + a.host
@@ -139,22 +139,11 @@ def fetch(url):
         log(f"fetch failed {e}")
 
 
-async def box(reader, writer):
-    """A pretend TiVo box, which takes one line at a time."""
-    writer.write(b"CH_STATUS 0101 LOCAL\r")
-    while line := await reader.readuntil(b"\r"):
-        words = line.decode().split()
-        log("box " + " ".join(words))
-        if words[0] == "SETCH":
-            writer.write(b"CH_FAILED INVALID_CHANNEL\r" if words[1] == "999" else b"CH_STATUS %04d LOCAL\r" % int(words[1]))
-
-
 async def main():
     tls = None
     if a.cert:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(*a.cert)
-    if a.box: await asyncio.start_server(box, a.box, 31339)
     async with websockets.serve(serve, a.host, port, ssl=tls):
         print("ready", flush=True)
         await asyncio.Future()

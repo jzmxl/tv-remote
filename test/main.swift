@@ -1,5 +1,8 @@
 // Runs the app's real connection code against two pretend TVs. See run.sh.
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 final class RelayWire: Wire, @unchecked Sendable {
     private let process = Process(), input = Pipe(), output = Pipe()
@@ -29,6 +32,17 @@ final class RelayWire: Wire, @unchecked Sendable {
     func receive() async throws -> String {
         guard let line = await lines.next() else { throw LinkError.closed }
         return try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed) as! String
+    }
+
+    func send(_ data: Data) {
+        try? input.fileHandleForWriting.write(contentsOf: Data("{\"b\":\"\(data.base64EncodedString())\"}\n".utf8))
+    }
+
+    func receiveData() async throws -> Data {
+        guard let line = await lines.next(),
+              let object = try JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed) as? [String: String],
+              let data = object["b"].flatMap({ Data(base64Encoded: $0) }) else { throw LinkError.closed }
+        return data
     }
 
     func ping() {}
@@ -133,23 +147,58 @@ await until("YouTube links are read, other links are not") {
 let played = one.openYouTube("dQw4w9WgXcQ")
 await until("YouTube link opens in the TV's app") { played && one.showing == "YouTube AdFree" && log(2).contains { $0.contains(#""contentId": "dQw4w9WgXcQ""#) } }
 
-one.setBox(SavedBox(host: "127.0.0.4"))
-await until("Virgin box connects, finds its input and gives its channel") { one.box?.channel == "101" && one.tv.box?.input == "com.webos.app.hdmi3" }
+// Virgin TV 360
+var kept: Data?
+let store = VirginAccount.Store(load: { kept }, save: { kept = $0 })
+let address = URL(string: "http://127.0.0.4:8360")!
+func saved() -> VirginAccount.Session? { kept.flatMap { try? JSONDecoder().decode(VirginAccount.Session.self, from: $0) } }
+await until("reads the sign-in key however the page stores it") {
+    VirginAccount.token(from: "\"first\"") == "first" && VirginAccount.token(from: "first") == "first" && VirginAccount.token(from: "null") == nil
+}
+var virgin = VirginAccount(home: address, store: store, open: Test.opener)
+virgin.start()
+await until("Virgin: does nothing until signed in") { virgin.state == .signedOut && log(4).isEmpty }
+virgin.signIn(token: "made-up")
+await until("Virgin: a used or wrong key asks to sign in again") { virgin.state == .signInAgain && kept == nil }
+virgin.signIn(token: "first")
+await until("Virgin: signs in, finds the box and what is on") { virgin.state == .ready && virgin.boxes.first?.showing == "101 BBC One HD" }
+await until("Virgin: the next key is saved, not the used one") { saved()?.refreshToken == "key-2" && saved()?.household == "house_gb" }
+one.virgin = virgin
+let boxID = virgin.boxes[0].id
+one.tv.virgin = SavedBox(id: boxID, input: one.virginInput?.appID)
+await until("the box's input is found by its name") { one.tv.virgin?.input == "com.webos.app.hdmi3" }
 one.press("CHANNELUP")
 await until("away from the box, channel keys go to the TV") { log(2).last == "button CHANNELUP" }
 one.show(one.inputs[2])
 await until("on the box's input, the box is live") { one.liveBox != nil }
-["1", "0", "8", "GUIDE", "UP", "VOLUMEUP"].forEach(one.press)
-await until("box keys go to the box, the rest to the TV") {
-    let all = log(2).suffix(6)
-    return Set(all) == ["box IRCODE NUM1", "box IRCODE NUM0", "box IRCODE NUM8", "box IRCODE GUIDE", "button UP", "button VOLUMEUP"]
-        && all.filter { $0.hasPrefix("box") } == ["box IRCODE NUM1", "box IRCODE NUM0", "box IRCODE NUM8", "box IRCODE GUIDE"]
+["1", "0", "8", "GUIDE", "UP", "ENTER", "BACK", "VOLUMEUP"].forEach(one.press)
+await until("box keys go to the box once each and in order, volume to the TV") {
+    log(4).filter { $0.hasPrefix("key") } == ["1", "0", "8", "Guide", "ArrowUp", "Enter", "Escape"].map { "key " + $0 } && log(2).last == "button VOLUMEUP"
 }
-one.setBox(SavedBox(host: "127.0.0.4", input: "com.webos.app.hdmi3", arrows: true))
-one.press("ENTER")
-await until("arrows and OK can go to the box too") { log(2).last == "box IRCODE SELECT" }
-one.box?.tune("999")
-await until("a channel the box lacks says so") { one.box?.problem == "The box doesn't have that channel" }
+["MENU", "DOWN", "ENTER"].forEach(one.press)
+await until("in the TV's own menu, arrows go to the TV") { Array(log(2).suffix(3)) == ["button MENU", "button DOWN", "button ENTER"] }
+virgin.press("Power", on: boxID)
+await until("box goes to standby") { one.liveBox?.power == .standby }
+
+// The app was closed: the saved key and cookies carry on without another sign-in.
+virgin.stop()
+let refreshes = log(4).filter { $0.hasPrefix("refresh") }.count
+virgin = VirginAccount(home: address, store: store, open: Test.opener)
+one.virgin = virgin
+virgin.start()
+await until("Virgin: reopening doesn't use up another key") { virgin.state == .ready && log(4).filter { $0.hasPrefix("refresh") }.count == refreshes }
+if var stale = saved() { stale.cookies = ["ACCESSTOKEN": "stale"]; virgin.stop(); kept = try! JSONEncoder().encode(stale) }
+virgin = VirginAccount(home: address, store: store, open: Test.opener)
+one.virgin = virgin
+virgin.start()
+await until("Virgin: an expired sign-in renews itself") { virgin.state == .ready && saved()?.refreshToken == "key-3" }
+
+// A TV saved by version 1.1, with its TiVo settings, must keep its pairing.
+let old = #"{"id":"a","name":"NANO81T6A","host":"192.168.0.103","key":"paired","macs":[],"unsigned":true,"box":{"host":"192.168.0.9","arrows":true}}"#
+await until("TVs saved by version 1.1 stay paired") {
+    let tv = try? JSONDecoder().decode(SavedTV.self, from: Data(old.utf8))
+    return tv?.key == "paired" && tv?.virgin == nil
+}
 
 let jellyfin = TVApp(id: "org.jellyfin.webos", title: "Jellyfin")
 let film = TVScene(name: "Film night", steps: [.init(id: one.id, power: .on, app: jellyfin, volume: 20), .init(id: two.id, power: .off)])
@@ -158,11 +207,11 @@ var problems = await film.run(on: [one, two]) { $0.wake() }
 await until("scene: one TV set up, the other off") { problems.isEmpty && one.showing == "Jellyfin" && one.volume == 20 && two.state == .standby }
 problems = await TVScene(name: "Match", steps: [.init(id: one.id, power: .on, volume: 12, channel: "501"),
                                                 .init(id: two.id, power: .on, input: TVApp(id: "HDMI_1", title: "PS5"))]).run(on: [one, two]) { $0.wake() }
-await until("scene: wakes a TV, picks an input and a box channel") { problems.isEmpty && two.showing == "PS5" && one.box?.channel == "501" }
+await until("scene: wakes a TV, picks an input and a box channel") { problems.isEmpty && two.showing == "PS5" && virgin.boxes[0].showing == "501 Sky Sports" }
 problems = await TVScene(name: "Odd", steps: [.init(id: two.id, power: .on, app: TVApp(id: "nope", title: "Nope"))]).run(on: [one, two]) { $0.wake() }
 await until("scene: a missing app is reported") { problems == ["Bedroom doesn't have Nope"] }
-one.setBox(nil)
-await until("box can be removed") { one.box == nil && one.liveBox == nil }
+virgin.signOut()
+await until("signing out forgets the account") { kept == nil && one.liveBox == nil && virgin.state == .signedOut }
 
 for _ in 0..<5 { one.restart() }
 await until("survives being reopened quickly") { one.isOn }

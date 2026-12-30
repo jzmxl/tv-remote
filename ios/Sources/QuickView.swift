@@ -112,7 +112,7 @@ struct TVCard: View {
     }
 
     private var state: String {
-        if let channel = link.liveBox?.channel, !channel.isEmpty { return "Channel \(channel)" }
+        if let showing = link.liveBox?.showing, !showing.isEmpty { return showing }
         switch link.state {
         case .on: return link.showing.isEmpty ? "On" : link.showing
         case .connecting: return "Connecting"
@@ -263,7 +263,7 @@ struct SceneEditor: View {
             if step.wrappedValue.power == .on {
                 Picker("Open", selection: opens(step)) {
                     Text("Nothing").tag(Opens.nothing)
-                    if link.tv.box != nil { Text("A Virgin channel").tag(Opens.channel) }
+                    if link.tv.virgin != nil { Text("A Virgin channel").tag(Opens.channel) }
                     ForEach(inputs(link, step.wrappedValue)) { Text($0.title).tag(Opens.input($0)) }
                     ForEach(apps(link, step.wrappedValue)) { Text($0.title).tag(Opens.app($0)) }
                 }
@@ -373,64 +373,5 @@ struct YouTubeSheet: View {
         }
         .tint(Look.tint).padding(20).padding(.top, 12)
         .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
-    }
-}
-
-// MARK: Virgin box settings
-
-struct BoxSection: View {
-    @Environment(Hub.self) private var hub
-    let link: TVLink
-    @State private var looking = false
-    @State private var found: [String]?
-    @State private var host = ""
-
-    var body: some View {
-        Section {
-            if let box = link.tv.box {
-                LabeledContent("Box", value: link.box?.connected == true ? "Connected" : "Not answering")
-                Picker("Plugged into", selection: Binding { box.input ?? "" } set: { new in
-                    var changed = box
-                    changed.input = new.isEmpty ? nil : new
-                    link.tv.box = changed
-                }) {
-                    Text("Choose").tag("")
-                    ForEach(link.inputs) { Text($0.title).tag($0.appID) }
-                    if let input = box.input, !link.inputs.contains(where: { $0.appID == input }) { Text("Saved input").tag(input) }
-                }
-                Toggle("Send arrows and OK to the box", isOn: Binding { box.arrows } set: { new in
-                    var changed = box
-                    changed.arrows = new
-                    link.tv.box = changed
-                })
-                Button("Remove box", role: .destructive) { link.setBox(nil) }
-            } else {
-                if looking {
-                    HStack(spacing: 12) { ProgressView(); Text("Looking for the box").foregroundStyle(Look.quiet) }
-                } else {
-                    Button("Find my Virgin box") { Task { await look() } }
-                }
-                ForEach(found ?? [], id: \.self) { address in
-                    Button("Use the box at \(address)") { link.setBox(SavedBox(host: address)) }
-                }
-                HStack {
-                    TextField("Or type its address", text: $host).keyboardType(.decimalPad)
-                    Button("Use") { link.setBox(SavedBox(host: host)) }.disabled(!HomeNetwork.isHome(host))
-                }
-            }
-        } header: {
-            Text("Virgin box")
-        } footer: {
-            Text(found?.isEmpty == true
-                ? "No box found. Turn on Network Remote Control in the box's network settings, then try again."
-                : "While the TV shows the box, number, channel, guide and play keys go straight to it. First turn on Network Remote Control in the box's network settings.")
-        }
-    }
-
-    private func look() async {
-        looking = true
-        found = await TVFinder.boxes()
-        looking = false
-        if let only = found?.first, found?.count == 1 { link.setBox(SavedBox(host: only)) }
     }
 }

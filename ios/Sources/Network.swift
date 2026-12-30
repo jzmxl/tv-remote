@@ -27,12 +27,13 @@ final class WebWire: NSObject, Wire, URLSessionWebSocketDelegate, @unchecked Sen
         setup.waitsForConnectivity = false
         setup.connectionProxyDictionary = [:]
         session = URLSession(configuration: setup, delegate: self, delegateQueue: nil)
-        task = session.webSocketTask(with: url)
+        // Virgin's service speaks MQTT inside the WebSocket, and wants that said at the start.
+        task = url.path == "/mqtt" ? session.webSocketTask(with: url, protocols: ["mqtt", "mqttv3.1", "mqttv3.11"]) : session.webSocketTask(with: url)
         task.maximumMessageSize = 8 << 20
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             lock.withLock { opening = done }
             task.resume()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 4) { [weak self] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + (HomeNetwork.isHome(url.host() ?? "") ? 4 : 10)) { [weak self] in
                 self?.opened(.failure(LinkError.timedOut))
             }
         }
@@ -57,6 +58,20 @@ final class WebWire: NSObject, Wire, URLSessionWebSocketDelegate, @unchecked Sen
         case .string(let text): return text
         case .data(let data): return String(decoding: data, as: UTF8.self)
         @unknown default: return ""
+        }
+    }
+
+    func send(_ data: Data) {
+        task.send(.data(data)) { [weak self] error in
+            if error != nil { self?.close() }
+        }
+    }
+
+    func receiveData() async throws -> Data {
+        switch try await task.receive() {
+        case .string(let text): return Data(text.utf8)
+        case .data(let data): return data
+        @unknown default: return Data()
         }
     }
 
@@ -94,64 +109,6 @@ final class WebWire: NSObject, Wire, URLSessionWebSocketDelegate, @unchecked Sen
         } else {
             completionHandler(.performDefaultHandling, nil)
         }
-    }
-}
-
-/// A plain connection that sends and receives lines of text, for the TiVo box.
-final class LineWire: Wire, @unchecked Sendable {
-    private let link: NWConnection
-    private let queue = DispatchQueue(label: "line")
-    private var buffer = Data()
-
-    private init(_ host: String, _ port: UInt16) {
-        link = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-    }
-
-    static func open(_ host: String, _ port: UInt16) async throws -> any Wire {
-        let wire = LineWire(host, port)
-        wire.link.start(queue: wire.queue)
-        for _ in 0..<30 {
-            switch wire.link.state {
-            case .ready: return wire
-            case .failed, .cancelled: throw LinkError.closed
-            default: try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        wire.close()
-        throw LinkError.timedOut
-    }
-
-    func send(_ text: String) {
-        link.send(content: Data(text.utf8), completion: .contentProcessed { [weak self] error in
-            if error != nil { self?.close() }
-        })
-    }
-
-    func receive() async throws -> String {
-        while true {
-            if let end = buffer.firstIndex(where: { $0 == 13 || $0 == 10 }) {
-                let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
-                buffer = Data(buffer[(end + 1)...])
-                if line.isEmpty { continue }
-                return line
-            }
-            let more: Data = try await withCheckedThrowingContinuation { done in
-                link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, error in
-                    if let data, !data.isEmpty { done.resume(returning: data) } else { done.resume(throwing: error ?? LinkError.closed) }
-                }
-            }
-            buffer.append(more)
-        }
-    }
-
-    func ping() {}
-    func close() { link.cancel() }
-}
-
-enum Wires {
-    static let open: WireOpener = { url in
-        if url.scheme == "tcp" { return try await LineWire.open(url.host() ?? "", UInt16(url.port ?? BoxLink.port)) }
-        return try await WebWire.open(url)
     }
 }
 
@@ -227,7 +184,7 @@ enum TVFinder {
         return await withTaskGroup(of: FoundTV?.self) { group in
             for host in Set(open + named.keys) {
                 group.addTask {
-                    guard let uuid = await TVLink.identify(host, open: Wires.open) else { return nil }
+                    guard let uuid = await TVLink.identify(host, open: WebWire.open) else { return nil }
                     return FoundTV(name: named[host] ?? "TV", host: host, uuid: uuid)
                 }
             }
@@ -236,9 +193,6 @@ enum TVFinder {
             return found.sorted { $0.name < $1.name }
         }
     }
-
-    /// Addresses of Virgin V6 and TiVo boxes that have Network Remote Control on.
-    static func boxes() async -> [String] { await answering([UInt16(BoxLink.port)]).sorted() }
 
     private static func answering(_ ports: [UInt16]) async -> [String] {
         guard let mine = HomeNetwork.wifiAddress(), HomeNetwork.isHome(mine) else { return [] }

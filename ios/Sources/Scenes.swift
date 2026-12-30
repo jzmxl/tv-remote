@@ -59,11 +59,10 @@ struct TVScene: Codable, Identifiable, Hashable, Sendable {
         if step.app != nil { _ = await wait(8) { !link.apps.isEmpty } }
         if step.input != nil || step.channel != nil { _ = await wait(8) { !link.inputs.isEmpty } }
         if let level = step.volume { link.setVolume(level) }
-        if let channel = step.channel, let box = link.tv.box {
+        if let channel = step.channel, let box = link.tv.virgin {
             if let input = link.inputs.first(where: { $0.appID == box.input }) { link.show(input) }
             if channel.isEmpty { return nil }
-            guard await wait(10, until: { link.liveBox != nil }) else { return "The box on \(link.tv.name) didn't answer" }
-            link.liveBox?.tune(channel)
+            guard await link.tune(channel) else { return "The Virgin box on \(link.tv.name) didn't answer" }
         } else if let app = step.app {
             guard let here = link.match(app) else { return "\(link.tv.name) doesn't have \(app.title)" }
             link.launch(here)

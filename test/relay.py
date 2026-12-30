@@ -1,41 +1,28 @@
 """Joins one WebSocket to stdin and stdout, a JSON string per line. Stands in for iOS's WebSocket in the Linux test."""
-import asyncio, json, ssl, sys
+import asyncio, base64, json, ssl, sys
 import websockets
-
-
-async def plain(host, port):
-    reader, writer = await asyncio.open_connection(host, port)
-    print(json.dumps("open"), flush=True)
-
-    async def out():
-        loop = asyncio.get_running_loop()
-        while line := await loop.run_in_executor(None, sys.stdin.readline):
-            writer.write(json.loads("[" + line + "]")[0].encode())
-
-    sender = asyncio.create_task(out())
-    while line := await reader.readuntil(b"\r"):
-        print(json.dumps(line.decode().strip()), flush=True)
 
 
 async def main():
     url = sys.argv[1]
-    if url.startswith("tcp"): return await plain(*url[6:].split(":"))
     tls = None
     if url.startswith("wss"):
         tls = ssl.create_default_context()
         tls.check_hostname = False
         tls.verify_mode = ssl.CERT_NONE
-    async with websockets.connect(url, ssl=tls, open_timeout=3, proxy=None) as ws:
+    async with websockets.connect(url, ssl=tls, open_timeout=3, proxy=None,
+                                  subprotocols=["mqtt"] if url.endswith("/mqtt") else None) as ws:
         print(json.dumps("open"), flush=True)
 
         async def out():
             loop = asyncio.get_running_loop()
             while line := await loop.run_in_executor(None, sys.stdin.readline):
-                await ws.send(json.loads("[" + line + "]")[0])
+                m = json.loads("[" + line + "]")[0]
+                await ws.send(base64.b64decode(m["b"]) if isinstance(m, dict) else m)
 
         sender = asyncio.create_task(out())
         async for m in ws:
-            print(json.dumps(m), flush=True)
+            print(json.dumps(m if isinstance(m, str) else {"b": base64.b64encode(m).decode()}), flush=True)
         sender.cancel()
 
 

@@ -7,6 +7,7 @@ final class Hub {
     static let shared = Hub()
 
     private(set) var links: [TVLink] = []
+    let virgin: VirginAccount
     private(set) var chosen: Set<String> = []
     var shortcuts: [TVApp] { didSet { store(shortcuts, "shortcuts") } }
     var haptics: Bool { didSet { UserDefaults.standard.set(haptics, forKey: "haptics") } }
@@ -35,6 +36,11 @@ final class Hub {
         shortcuts = read("shortcuts") ?? Self.usualShortcuts
         haptics = store.object(forKey: "haptics") as? Bool ?? true
         flipWheel = store.bool(forKey: "flipWheel")
+        if let address = store.string(forKey: "testVirgin").flatMap(URL.init(string:)) {
+            virgin = VirginAccount(home: address, store: VirginStore.memory(), open: WebWire.open)
+        } else {
+            virgin = VirginAccount(store: VirginStore.keychain, open: WebWire.open)
+        }
         volumeButtons = store.object(forKey: "volumeButtons") as? Bool ?? true
         if let hosts = store.string(forKey: "testTVs") {
             // Used by the build to try the app against pretend TVs.
@@ -57,7 +63,8 @@ final class Hub {
     }
 
     private func makeLink(_ tv: SavedTV) -> TVLink {
-        let link = TVLink(tv, open: Wires.open)
+        let link = TVLink(tv, open: WebWire.open)
+        link.virgin = virgin
         link.saved = { [weak self] _ in self?.saveTVs() }
         return link
     }
@@ -74,6 +81,7 @@ final class Hub {
     func connect() {
         inFront = true
         links.forEach { $0.start() }
+        virgin.start()
         updateVolumeButtons()
     }
 
@@ -81,6 +89,7 @@ final class Hub {
         inFront = false
         updateVolumeButtons()
         links.forEach { $0.stop() }
+        virgin.stop()
         // Siri asks for these while the TVs aren't connected.
         store(knownApps, "knownApps")
         TVShortcuts.updateAppShortcutParameters()
@@ -102,6 +111,13 @@ final class Hub {
         if chosen == [link.id] { return }
         if chosen.contains(link.id) { chosen.remove(link.id) } else { chosen.insert(link.id) }
         saveTVs()
+    }
+
+    /// Pairs up the box and the TV by themselves when there is only one way to do it.
+    func assignBox() {
+        guard virgin.boxes.count == 1, !links.contains(where: { $0.tv.virgin != nil }) else { return }
+        let plugged = links.filter { $0.virginInput != nil }
+        if plugged.count == 1 { plugged[0].tv.virgin = SavedBox(id: virgin.boxes[0].id, input: plugged[0].virginInput?.appID) }
     }
 
     func add(name: String, host: String, uuid: String?) {
@@ -199,7 +215,7 @@ final class Hub {
 
     var status: String {
         let on = active.filter(\.isOn)
-        if active.count == 1, let channel = active[0].liveBox?.channel, !channel.isEmpty { return "Channel \(channel)" }
+        if active.count == 1, let showing = active[0].liveBox?.showing, !showing.isEmpty { return showing }
         if active.count > 1 { return on.count == active.count ? "\(active.count) TVs" : "\(on.count) of \(active.count) TVs on" }
         guard let link = active.first else { return "" }
         switch link.state {
@@ -279,12 +295,13 @@ final class Hub {
         guard !links.isEmpty else { throw TVProblem(text: "Add a TV in TV Remote first") }
         busy += 1
         links.forEach { $0.start() }
+        if case .scene = command { virgin.start() }
         let result: Result<String, Error>
         do { result = .success(try await carryOut(command)) } catch { result = .failure(error) }
         // Give the last command time to leave the phone.
         if !inFront { try? await Task.sleep(for: .milliseconds(500)) }
         busy -= 1
-        if !inFront && busy == 0 { links.forEach { $0.stop() } }
+        if !inFront && busy == 0 { links.forEach { $0.stop() }; virgin.stop() }
         return try result.get()
     }
 

@@ -24,7 +24,7 @@ struct TVRemoteApp: App {
 }
 
 enum Sheet: String, Identifiable {
-    case apps, more, voice, keyboard, settings, message, youtube, photos
+    case apps, more, voice, keyboard, settings, message, youtube, photos, virgin
     var id: String { rawValue }
 }
 
@@ -56,6 +56,7 @@ struct Root: View {
                 case .message: MessageSheet()
                 case .youtube: YouTubeSheet()
                 case .photos: PhotosSheet()
+                case .virgin: VirginSignIn()
                 }
             }
             .environment(hub).preferredColorScheme(.dark)
@@ -83,11 +84,15 @@ struct Root: View {
         let all: [TVCommand] = [.volume(15, "bedroom"), .step(2, "Living Room"), .open(TVAppName(id: "netflix", title: "Netflix"), "Bedroom"),
                                 .mute(nil), .scene("film night"), .turnOff("Bedroom")]
         for command in all { print("said:", (try? await hub.perform(command)) ?? "failed") }
-        if let box = UserDefaults.standard.string(forKey: "testBox"), let first = hub.links.first {
-            first.setBox(SavedBox(host: box, input: first.inputs.last?.appID))
-            if let input = first.inputs.last { first.show(input) }
-            _ = await TVScene.wait(10) { first.liveBox?.channel.isEmpty == false }
-            first.press("5")
+        if UserDefaults.standard.string(forKey: "testVirgin") != nil, let first = hub.links.first, let input = first.inputs.last {
+            hub.virgin.signIn(token: "first")
+            _ = await TVScene.wait(20) { hub.virgin.state == .ready }
+            first.tv.virgin = SavedBox(id: hub.virgin.boxes.first?.id ?? "", input: input.appID)
+            first.show(input)
+            _ = await TVScene.wait(10) { first.liveBox?.showing.isEmpty == false }
+            ["5", "GUIDE", "ENTER"].forEach(first.press)
+            _ = await first.tune("501")
+            hub.toggle(hub.links[1])
         }
         let picture = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 450)).pngData { context in
             UIColor.orange.setFill()
@@ -121,9 +126,7 @@ struct Root: View {
                 }
             }
             .animation(.snappy, value: hub.note)
-            .onChange(of: hub.links.compactMap(\.box?.problem).first { !$0.isEmpty }) { _, problem in
-                if let problem { hub.say(problem) }
-            }
+            .onChange(of: hub.virgin.boxes.count + hub.links.reduce(0) { $0 + $1.inputs.count }) { hub.assignBox() }
             bar
         }
         .padding(.top, 6)

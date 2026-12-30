@@ -65,6 +65,9 @@ struct MoreKeys: View {
         ("Text", "TELETEXT"), ("Record", "RECORD"), ("Recent apps", "RECENT"), ("Picture size", "ASPECT_RATIO"),
     ]
 
+    private let virgin = [("Virgin options", "VIRGINOPTIONS"), ("Live TV", "VIRGINTV"), ("Box power", "VIRGINPOWER")]
+    private var boxIsOn: Bool { hub.active.contains { $0.liveBox != nil } }
+
     var body: some View {
         VStack(spacing: 20) {
             HStack(spacing: 12) {
@@ -82,7 +85,7 @@ struct MoreKeys: View {
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach(others, id: \.1) { name, key in
+                ForEach((boxIsOn ? virgin : []) + others, id: \.1) { name, key in
                     Key(name: name) { hub.press(key) } face: {
                         Text(name).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center).foregroundStyle(Look.mark)
                             .frame(maxWidth: .infinity).frame(height: 54).background(Raised(shape: RoundedRectangle(cornerRadius: 18)))
@@ -91,7 +94,7 @@ struct MoreKeys: View {
             }
         }
         .padding(20).padding(.top, 14)
-        .presentationDetents([.height(400)])
+        .presentationDetents([.height(boxIsOn ? 464 : 400)])
         .presentationDragIndicator(.visible)
     }
 }
@@ -327,7 +330,7 @@ struct TVSettings: View {
                     .disabled(!HomeNetwork.isHome(host))
                 }
             }
-            BoxSection(link: link)
+            VirginSection(link: link)
             Section {
                 Button("Pair again") {
                     link.tv.key = nil
