@@ -48,8 +48,8 @@ jobs:
           cat 1.log; echo; cat 2.log
           need() { grep -qE "$2" $1 || { echo "MISSING in $1: $2"; bad=1; }; }
           for l in 1.log 2.log; do need $l "^button HOME$"; need $l "^button 1$"; need $l "^button VOLUMEUP$"; done
-          need 2.log 'setVolume .."volume": 15'; need 2.log 'launch .."id": "netflix"'; need 2.log 'system/turnOff'
-          need 1.log 'launch .."id": "org.jellyfin.webos"'; need 1.log 'setVolume .."volume": 20'; need 1.log '^box IRCODE NUM5$'
+          need 2.log 'setVolume ."volume": 15'; need 2.log 'launch ."id": "netflix"'; need 2.log 'system/turnOff'
+          need 1.log 'launch ."id": "org.jellyfin.webos"'; need 1.log 'setVolume ."volume": 20'; need 1.log '^box IRCODE NUM5$'
           need 1.log '^fetched image/jpeg True 206$'; need 1.log 'All done'
           [ -z "$bad" ]
       - uses: actions/upload-artifact@v4
