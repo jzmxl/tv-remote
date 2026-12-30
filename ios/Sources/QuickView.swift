@@ -294,7 +294,7 @@ struct SceneEditor: View {
                 }
             }
         }
-        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
+        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
         .onAppear {
             for link in hub.links where !scene.steps.contains(where: { $0.id == link.id }) { scene.steps.append(.init(id: link.id)) }
         }
@@ -380,7 +380,7 @@ struct MessageSheet: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .tint(hub.accent).padding(20).padding(.top, 12)
+        .tint(Look.tint).padding(20).padding(.top, 12)
         .onAppear { typing = true }
         .presentationDetents([.height(230)]).presentationDragIndicator(.visible)
     }
@@ -421,7 +421,7 @@ struct YouTubeSheet: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(TVScene.youTubeVideo(in: text) == nil)
         }
-        .tint(hub.accent).padding(20).padding(.top, 12)
+        .tint(Look.tint).padding(20).padding(.top, 12)
         .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
     }
 }

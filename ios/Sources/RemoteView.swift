@@ -3,6 +3,8 @@ import SwiftUI
 enum Look {
     static let back = Color(red: 0.010, green: 0.010, blue: 0.018)
     static let tint = Color(red: 0.74, green: 0.72, blue: 0.96)
+    /// Sheets keep one colour whatever is on, so that red there only ever means removing something.
+    static let on = Color(.displayP3, red: 0.50, green: 0.42, blue: 1)
     static let ink = Color(red: 0.07, green: 0.06, blue: 0.13)
     static let red = Color(red: 1.0, green: 0.36, blue: 0.38)
     static let mark = Color(white: 0.96)

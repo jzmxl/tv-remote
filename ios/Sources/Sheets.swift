@@ -51,7 +51,7 @@ struct AppsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(hub.accent)
+        .tint(Look.tint)
         .presentationDetents([.fraction(0.72), .large])
     }
 
@@ -283,7 +283,7 @@ struct VoiceSheet: View {
                 .buttonStyle(.bordered)
             }
         }
-        .controlSize(.large).tint(hub.accent)
+        .controlSize(.large).tint(Look.tint)
         .padding(24)
         .task {
             hub.pauseVolumeButtons()
@@ -349,7 +349,7 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
+        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
     }
 
     /// Keeps the current choice in the list, even while its TV is off.

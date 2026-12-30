@@ -19,7 +19,8 @@ final class SignInTaps: XCTestCase {
         press(far)
         sleep(1)
         XCTAssertFalse(app.buttons["Bedroom"].isSelected, "The TV didn't turn away")
-        tap(app.buttons["Mute"])
+        // It may have been muted already.
+        tap(app.buttons.matching(NSPredicate(format: "label IN {'Mute', 'Unmute'}")).firstMatch)
         sleep(1)
         picture("one-tv")
         // Turning the last one away brings the other round.

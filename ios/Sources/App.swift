@@ -153,7 +153,7 @@ struct Chooser: View {
                     .foregroundStyle(on ? Look.ink : Look.mark)
                     .frame(maxWidth: .infinity).frame(height: 46)
                     .padding(.horizontal, 6)
-                    .background(Capsule().fill(on ? hub.accent : .white.opacity(0.12)))
+                    .background(Capsule().fill(on ? Look.tint : .white.opacity(0.12)))
                 }
                 .buttonStyle(SinkStyle())
                 .accessibilityLabel(link.tv.name)
@@ -173,7 +173,7 @@ private struct OneTV: View {
             TVSettings(link: link).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
+        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
     }
 }
 
