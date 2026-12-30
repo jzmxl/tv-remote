@@ -33,7 +33,6 @@ struct Dial: View {
     var body: some View {
         let lamps = hub.lamps, roll = Tilt.shared.roll
         ZStack {
-            VolumeRing(bright: showLevel)
             ZStack {
                 DialMetal(lamps: lamps, roll: roll, turn: turn).animation(.smooth(duration: 0.7), value: lamps)
                 ForEach(Arrow.allCases) { way in
@@ -44,6 +43,8 @@ struct Dial: View {
             }
             .rotation3DEffect(.degrees(pressed == nil ? 0 : 8), axis: (x: -(pressed?.y ?? 0), y: pressed?.x ?? 0, z: 0), perspective: 0.5)
             .animation(.snappy(duration: 0.16), value: pressed)
+            // Over the metal's shadow, or it would look switched off.
+            VolumeRing(bright: showLevel)
             DialButton(lamps: lamps, roll: roll, text: showLevel ? hub.levels.map(String.init).joined(separator: "  ") : "OK", down: isOK)
                 .animation(.smooth(duration: 0.7), value: lamps)
         }

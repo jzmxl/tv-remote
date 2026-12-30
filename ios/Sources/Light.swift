@@ -104,6 +104,8 @@ struct LampNumbers: VectorArithmetic, Sendable {
 struct RoomLight: View, Animatable {
     var lamps: [Lamp]
     let screen: CGSize
+    /// Each key press makes the TVs flare for a moment, as a sign that it was sent.
+    let pulse: Int
 
     var animatableData: LampNumbers {
         get { lamps.numbers }
@@ -114,18 +116,28 @@ struct RoomLight: View, Animatable {
         ZStack(alignment: .topLeading) {
             ForEach(lamps) { lamp in
                 let light = lamp.glow.color
-                RoundedRectangle(cornerRadius: 26).fill(light)
-                    .frame(width: screen.width + 16, height: screen.height + 14)
-                    .blur(radius: 24).opacity(0.82 * lamp.level)
+                // Each side of the wall takes the colour of that side of the picture.
+                let both = LinearGradient(colors: [light, lamp.glow.mixed(with: lamp.second, 0.35).color, lamp.second.color], startPoint: .topLeading, endPoint: .bottomTrailing)
+                RoundedRectangle(cornerRadius: 26).fill(both)
+                    .frame(width: screen.width + 18, height: screen.height + 16)
+                    .blur(radius: 22)
+                    .keyframeAnimator(initialValue: 0.0, trigger: pulse) { glow, extra in
+                        glow.opacity(min(1, (0.80 + extra) * lamp.level))
+                    } keyframes: { _ in
+                        LinearKeyframe(0.20, duration: 0.05)
+                        CubicKeyframe(0, duration: 0.40)
+                    }
                     .position(x: lamp.x, y: Lamp.height)
-                Ellipse().fill(light)
+                Ellipse().fill(both)
                     .frame(width: screen.width * 1.6, height: 210)
-                    .blur(radius: 62).opacity(0.42 * lamp.level)
+                    .blur(radius: 62).opacity(0.46 * lamp.level)
                     .position(x: lamp.x, y: Lamp.height + 6)
-                EllipticalGradient(colors: [light.opacity(0.42), light.opacity(0.12), .clear], center: .top, startRadiusFraction: 0, endRadiusFraction: 1)
-                    .frame(width: 400, height: 360)
+                EllipticalGradient(stops: [.init(color: light.opacity(0.40), location: 0), .init(color: light.opacity(0.17), location: 0.45), .init(color: .clear, location: 1)],
+                                   center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                    .frame(width: 440, height: 760)
+                    .mask(alignment: .bottom) { Rectangle().frame(height: 380) }
                     .opacity(0.8 * lamp.level)
-                    .position(x: lamp.x, y: 132 + 180)
+                    .position(x: lamp.x, y: Stage.shelf)
             }
             .blendMode(.screen)
         }
@@ -191,7 +203,7 @@ final class Tilt {
     @ObservationIgnored private let sensor = CMMotionManager()
 
     func start() {
-        guard sensor.isDeviceMotionAvailable, !sensor.isDeviceMotionActive, !UIAccessibility.isReduceMotionEnabled else { return }
+        guard sensor.isDeviceMotionAvailable, !sensor.isDeviceMotionActive, !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         sensor.deviceMotionUpdateInterval = 1 / 30
         sensor.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let lean = motion?.gravity.x else { return }
@@ -204,7 +216,7 @@ final class Tilt {
     /// The lights stay where they are in the room, so on the metal they move against the phone.
     private func lean(_ x: Double) {
         let next = roll + (-asin(min(max(x, -0.6), 0.6)) - roll) * 0.18
-        if abs(next - roll) > 0.002 { roll = next }
+        if abs(next - roll) > 0.004 { roll = next }
     }
 }
 

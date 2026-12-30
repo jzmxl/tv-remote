@@ -56,7 +56,7 @@ struct AppsSheet: View {
     }
 
     private func input(_ input: TVInput, on link: TVLink) -> some View {
-        let here = link.foreground == input.appID, light = Glow.known(input.title).0
+        let here = link.foreground == input.appID, on = here || input.connected, light = Glow.known(input.title).0
         return Button {
             hub.buzz()
             link.show(input)
@@ -66,12 +66,12 @@ struct AppsSheet: View {
                 Image(systemName: Display.symbol(for: input.title)).font(.system(size: 22, weight: .semibold)).frame(height: 26)
                 Text(input.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .foregroundStyle(.white.opacity(input.connected ? 1 : 0.5)).padding(.horizontal, 6)
+            .foregroundStyle(.white.opacity(on ? 1 : 0.5)).padding(.horizontal, 6)
             .frame(maxWidth: .infinity).frame(height: 78)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
                 shape.fill(.white.opacity(0.09))
-                shape.fill(LinearGradient(colors: [light.color.opacity(input.connected ? 0.50 : 0.12), light.color.opacity(0.06)], startPoint: .top, endPoint: .bottom))
+                shape.fill(LinearGradient(colors: [light.color.opacity(on ? 0.50 : 0.12), light.color.opacity(0.06)], startPoint: .top, endPoint: .bottom))
                 shape.strokeBorder(here ? AnyShapeStyle(.white.opacity(0.95)) : AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)), lineWidth: here ? 2 : 0.8)
             }
         }
@@ -349,7 +349,7 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(hub.accent)
+        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
     }
 
     /// Keeps the current choice in the list, even while its TV is off.

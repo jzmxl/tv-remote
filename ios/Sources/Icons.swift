@@ -10,6 +10,8 @@ final class IconStore {
         let image: UIImage
         let main: Glow
         let second: Glow
+        /// The colour at the icon's edges, to fill in corners that it leaves see-through.
+        let edge: Glow?
     }
 
     private(set) var art: [String: Art] = [:]
@@ -52,18 +54,33 @@ final class IconStore {
 
     nonisolated private static func make(_ data: Data) -> Art? {
         guard data.count < 2_000_000, let image = UIImage(data: data), let picture = image.cgImage else { return nil }
-        let (main, second) = colours(of: picture)
-        return Art(image: image, main: main, second: second)
+        let pixels = small(picture)
+        let (main, second) = colours(in: pixels)
+        return Art(image: image, main: main, second: second, edge: edge(of: pixels))
     }
 
-    /// The two strongest colours in a picture, made bright enough to light a room.
-    nonisolated static func colours(of picture: CGImage) -> (Glow, Glow) {
-        let side = 32
+    nonisolated private static let side = 32
+
+    /// The picture at 32 by 32, as red, green, blue and how solid each point is.
+    nonisolated private static func small(_ picture: CGImage) -> [UInt8] {
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let page = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
-                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (.calm, .calm) }
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return pixels }
         page.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return pixels
+    }
+
+    /// Nil when the middle of the edges is see-through, which means that the icon is a shape without a background.
+    nonisolated private static func edge(of pixels: [UInt8]) -> Glow? {
+        let spots = [(side / 2, 1), (side / 2, side - 2), (1, side / 2), (side - 2, side / 2)].map { ($0.1 * side + $0.0) * 4 }
+        guard spots.allSatisfy({ pixels[$0 + 3] > 230 }) else { return nil }
+        let sum = spots.reduce(Glow(r: 0, g: 0, b: 0)) { Glow(r: $0.r + Double(pixels[$1]) / 1020, g: $0.g + Double(pixels[$1 + 1]) / 1020, b: $0.b + Double(pixels[$1 + 2]) / 1020) }
+        return sum
+    }
+
+    /// The two strongest colours in a picture, made bright enough to light a room.
+    nonisolated private static func colours(in pixels: [UInt8]) -> (Glow, Glow) {
         let count = 24
         var weight = [Double](repeating: 0, count: count), sum = [Glow](repeating: Glow(r: 0, g: 0, b: 0), count: count)
         for index in stride(from: 0, to: pixels.count, by: 4) {
@@ -143,7 +160,14 @@ struct AppTile: View {
         let shape = RoundedRectangle(cornerRadius: side * 0.25, style: .continuous)
         Group {
             if let art = Hub.shared.art(for: app) {
-                Image(uiImage: art.image).resizable().interpolation(.high).scaledToFill()
+                ZStack {
+                    if let edge = art.edge {
+                        Color(.sRGB, red: edge.r, green: edge.g, blue: edge.b)
+                    } else {
+                        LinearGradient(colors: [art.main.mixed(with: Glow(r: 0.05, g: 0.05, b: 0.08), 0.72).color, Color(white: 0.06)], startPoint: .top, endPoint: .bottom)
+                    }
+                    Image(uiImage: art.image).resizable().interpolation(.high).scaledToFill().padding(art.edge == nil ? side * 0.14 : 0)
+                }
             } else {
                 let (main, second) = Glow.known(app.title)
                 ZStack {

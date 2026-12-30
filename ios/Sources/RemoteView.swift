@@ -126,7 +126,7 @@ struct Stage: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoomLight(lamps: hub.lamps, screen: Self.screens(hub.links.count).first?.size ?? .zero)
+            RoomLight(lamps: hub.lamps, screen: Self.screens(hub.links.count).first?.size ?? .zero, pulse: hub.pulse)
                 .animation(.smooth(duration: 0.8), value: hub.lamps)
             Grain().frame(width: 520, height: 1040).position(x: 220, y: 430)
             TVs(settings: settings)

@@ -8,17 +8,24 @@ struct QuickView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) {
-                    ForEach(hub.scenes) { SceneTile(scene: $0) { editing = $0 } }
-                    Button { editing = TVScene(name: "", steps: []) } label: {
-                        Label("New scene", systemImage: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Look.mark)
-                            .frame(maxWidth: .infinity).frame(height: 94)
-                            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.24), style: .init(lineWidth: 1.4, dash: [5, 5])))
+            VStack(spacing: 11) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(hub.scenes) { SceneTile(scene: $0) { editing = $0 }.frame(width: 152) }
+                        Button { editing = TVScene(name: "", steps: []) } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).frame(height: 26)
+                                Text("New scene").font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(Look.mark).frame(width: 90, height: 90)
+                            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.26), style: .init(lineWidth: 1.4, dash: [5, 5])))
                             .contentShape(Rectangle())
+                        }
+                        .buttonStyle(SinkStyle())
                     }
-                    .buttonStyle(SinkStyle())
+                    .padding(.horizontal, 18)
                 }
+                .scrollIndicators(.hidden).scrollClipDisabled().padding(.horizontal, -18)
                 ForEach(hub.links) { TVCard(link: $0) }
                 HStack(spacing: 12) {
                     sender("Message", "text.bubble.fill", .message)
@@ -26,7 +33,7 @@ struct QuickView: View {
                     sender("Photos", "photo.fill", .photos)
                 }
             }
-            .padding(.horizontal, 18).padding(.vertical, 14)
+            .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 26)
         }
         .scrollIndicators(.hidden)
         .mask {
@@ -47,7 +54,7 @@ struct QuickView: View {
                 Image(systemName: symbol).font(.system(size: 20, weight: .semibold)).frame(height: 24)
                 Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(Look.mark).frame(maxWidth: .infinity).frame(height: 76)
+            .foregroundStyle(Look.mark).frame(maxWidth: .infinity).frame(height: 70)
             .lit(RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
     }
@@ -70,8 +77,8 @@ struct SceneTile: View {
                 Spacer(minLength: 0)
                 Text(scene.name).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
             }
-            .foregroundStyle(Look.mark).padding(.horizontal, 17).padding(.vertical, 15)
-            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 94)
+            .foregroundStyle(Look.mark).padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 90)
             .lit(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .accessibilityHint(hub.summary(scene))
@@ -110,10 +117,10 @@ struct TVCard: View {
                          ("bt_soundbar", "Bluetooth"), ("headphone", "Headphones")]
 
     var body: some View {
-        VStack(spacing: 13) {
+        VStack(spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(link.tv.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(Look.mark)
+                    Text(link.tv.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Look.mark)
                     Text(state).font(.system(size: 14)).foregroundStyle(Look.quiet).lineLimit(1)
                 }
                 Spacer()
@@ -150,7 +157,7 @@ struct TVCard: View {
                 .buttonStyle(SinkStyle())
             }
         }
-        .padding(17)
+        .padding(14)
         .lit(RoundedRectangle(cornerRadius: 32, style: .continuous), touch: false)
         .task(id: link.foreground) { if link.isOn { await link.readPicture() } }
     }
@@ -180,7 +187,7 @@ struct TVCard: View {
             Text(value).font(.system(size: 15, weight: .semibold)).foregroundStyle(lit ? Look.ink : Look.mark).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity).frame(height: 54)
+        .frame(maxWidth: .infinity).frame(height: 50)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(lit ? hub.accent : .white.opacity(0.10)))
         .contentShape(Rectangle())
     }
@@ -248,7 +255,7 @@ struct VolumeBar: View {
                     }
             )
         }
-        .frame(height: 48)
+        .frame(height: 46)
         .accessibilityElement()
         .accessibilityLabel("\(link.tv.name) volume")
         .accessibilityValue("\(now)")
@@ -287,7 +294,7 @@ struct SceneEditor: View {
                 }
             }
         }
-        .tint(Look.tint)
+        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
         .onAppear {
             for link in hub.links where !scene.steps.contains(where: { $0.id == link.id }) { scene.steps.append(.init(id: link.id)) }
         }

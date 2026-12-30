@@ -175,11 +175,11 @@ struct TVs: View {
     private func reflection(_ link: TVLink, _ spot: CGRect) -> some View {
         let on = hub.chosen.contains(link.id)
         return Display(link: link, size: spot.size)
-            .scaleEffect(y: -1).blur(radius: 9).saturation(1.2)
+            .scaleEffect(y: -1).padding(.horizontal, 30).padding(.bottom, 30).blur(radius: 10).saturation(1.2)
             .mask(LinearGradient(colors: [.black, .black.opacity(0.35), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.82)))
             .opacity(on ? 0.50 : 0.05)
             .animation(.smooth(duration: 0.5), value: on)
-            .position(x: spot.midX, y: Stage.shelf + spot.height / 2)
+            .position(x: spot.midX, y: Stage.shelf + spot.height / 2 + 15)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -207,8 +207,8 @@ struct TVSet: View {
                     .frame(width: size.width * 0.34, height: 6)
             }
             .brightness(on ? 0 : -0.16).saturation(on ? 1 : 0.55).opacity(on ? 1 : 0.62)
-            .rotation3DEffect(.degrees(on ? 0 : 38 * lean), axis: (0, 1, 0), anchor: .center, perspective: 0.62)
-            .scaleEffect(on ? 1 : 0.90, anchor: .bottom)
+            .rotation3DEffect(.degrees(on ? 0 : 36 * lean), axis: (0, 1, 0), anchor: .bottom, perspective: 0.62)
+            .scaleEffect(on ? 1 : 0.92, anchor: .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(SinkStyle())

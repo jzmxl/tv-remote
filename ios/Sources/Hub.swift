@@ -155,6 +155,9 @@ final class Hub {
     /// The light in the room, pale enough to write with.
     var accent: Color { lamps.light(at: CGPoint(x: 220, y: 300)).glow.lighter(0.35).color }
 
+    /// The same light at full strength, for switches.
+    var strong: Color { (lamps.lit.first?.glow ?? .calm).mixed(with: .white, 0.08).color }
+
     /// The volume of each TV being controlled.
     var levels: [Int] { active.filter(\.isOn).compactMap(\.volume) }
 

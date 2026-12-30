@@ -173,7 +173,7 @@ private struct OneTV: View {
             TVSettings(link: link).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(hub.accent)
+        .tint(hub.accent).toggleStyle(SwitchToggleStyle(tint: hub.strong))
     }
 }
 
