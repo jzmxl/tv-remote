@@ -2,17 +2,16 @@ name: Build iPhone app
 on:
   push: { branches: [main] }
   workflow_dispatch:
-    inputs: { runner: { default: macos-15-intel } }
+    inputs: { runner: { default: macos-26 } }
 permissions: { contents: write }
 concurrency: { group: build, cancel-in-progress: true }
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 90
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - run: cd ios && xcodegen generate
+      - run: curl -sSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp/xg && cd ios && /tmp/xg/xcodegen/bin/xcodegen generate
       - name: Build unsigned app
         run: |
           set -o pipefail
@@ -22,18 +21,6 @@ jobs:
         run: |
           mkdir -p out/Payload && cp -R ios/build/Build/Products/Release-iphoneos/TVRemote.app out/Payload/
           cd out && zip -qry TVRemote.ipa Payload && unzip -tq TVRemote.ipa && rm -r Payload
-      - name: How Apple's own code reads Virgin's cookies
-        run: |
-          cat > c.swift <<'S'
-          import Foundation
-          let blank = "ACCESSTOKEN=;Version=1;Domain=virginmedia.com;Path=/;Secure;Max-Age=0;HttpOnly; Expires: Wed, 21 Oct 2015 00:00:00 GMT"
-          let good = "ACCESSTOKEN=good;Version=1;Domain=virginmedia.com;Path=/;Secure;HttpOnly"
-          for (name, line) in [("good alone", good), ("blank first", blank + ", " + good), ("blank last", good + ", " + blank)] {
-              let found = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: URL(string: "https://a.virginmedia.com")!)
-              print("COOKIES", name, found.map { "\($0.name)=\($0.value)" })
-          }
-          S
-          swift c.swift
       - name: Try it in a simulator against two pretend TVs
         run: |
           python3 -m venv venv && venv/bin/pip install -q websockets aiohttp
@@ -53,8 +40,8 @@ jobs:
           APP=uk.co.jzmxl.tvremote
           xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testKeys HOME,1,VOLUMEUP; for i in $(seq 90); do grep -q VOLUMEUP 1.log && grep -q VOLUMEUP 2.log && break; sleep 2; done; sleep 3
           xcrun simctl io "$ID" screenshot out/remote.png
-          for s in quick settings virgin; do
-            xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 45
+          for s in numbers touchpad quick apps more settings; do
+            xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP -testTVs 127.0.0.1,127.0.0.2 -testScreen $s; sleep 15
             xcrun simctl io "$ID" screenshot out/$s.png
           done
           xcrun simctl terminate "$ID" $APP; xcrun simctl launch "$ID" $APP; sleep 25; xcrun simctl io "$ID" screenshot out/setup.png
@@ -76,6 +63,7 @@ jobs:
           grep -E "t =|error|passed|failed" taps.txt | tail -90; cat 5.log; echo; cat 6.log e.txt
           xcrun xcresulttool export attachments --path taps.xcresult --output-path taps && (cd taps && n=0; for f in *.png; do n=$((n+1)); cp "$f" ../out/tap$n.png; done) || true
           grep -qx "key 7" 5.log || bad=1
+          for k in UP RIGHT ENTER; do grep -qx "button $k" 2.log || bad=1; done
           [ "$(tr '\n' ' ' < 6.log)" = "sky 52 sky 48 sky 49 sky 11 sky 6 sky 8 " ] || bad=1
           [ -z "$bad" ]
       - uses: actions/upload-artifact@v4
@@ -83,4 +71,4 @@ jobs:
         with: { name: build, path: "out/*.*" }
       - name: Add the download
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.3.0-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 1.3.0 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."
+        run: gh release create "v2.0.0-${{ github.run_number }}" out/*.ipa out/*.png --target "$GITHUB_SHA" --title "TV Remote 2.0.0 (${{ github.run_number }})" --notes "TVRemote.ipa is unsigned, so sign it with your own certificate."

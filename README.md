@@ -2,6 +2,8 @@
 
 An ad-free iPhone remote for LG webOS TVs. It controls one TV or several at once, straight over Wi-Fi, with no account, server or Home Assistant.
 
+- **Look:** your TVs sit at the top showing what is on, and their colours light the keys below. Tap a TV to turn it to face you or away. Turn the dial for volume.
+- **Needs:** an iPhone on iOS 26 or later.
 - **Install:** download `TVRemote.ipa` from the latest release and sign it with your own certificate.
 - **First run:** turn the TVs on, open the app on the same Wi-Fi, tap Add, then choose Accept on each TV.
 - **Extras:** the Quick tab has scenes, sound, picture and screen settings, messages, YouTube links and photos. Siri, Shortcuts, widgets and Control Centre work too.
