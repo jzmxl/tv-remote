@@ -459,6 +459,7 @@ struct Bar: View {
             ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, one in
                 // The one under the lens is drawn again above it, or the glass would bend it past reading.
                 tab(one).opacity(1 - (glass ? min(1, closeness(index, x) * 1.5) : 0))
+                    .animation(glass ? .smooth(duration: 0.1) : .linear(duration: 0), value: glass)
                     .accessibilityElement(children: .ignore).accessibilityLabel(one.name)
                     .accessibilityAddTraits(page == one ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { open(one) }
