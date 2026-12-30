@@ -92,6 +92,8 @@ struct SceneTile: View {
     private func mini(_ step: TVScene.Step) -> some View {
         let name = step.app?.title ?? step.input?.title ?? (step.channel == nil ? "" : step.sky == true ? "Sky" : "Virgin")
         let (main, second) = step.app.map { hub.light(for: .app($0)) } ?? Glow.known(name), shape = RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        // Several TVs share the width of one tile.
+        let count = Double(min(scene.steps.filter { $0.power != .leave }.count, 4)), width = min(48, (114 - 7 * (count - 1)) / max(count, 1))
         return ZStack {
             Color.black
             if step.power == .on {
@@ -103,7 +105,7 @@ struct SceneTile: View {
                 Image(systemName: "power").font(.system(size: 11, weight: .bold)).foregroundStyle(Look.red)
             }
         }
-        .frame(width: 48, height: 29).clipShape(shape)
+        .frame(width: width, height: width * 0.6).clipShape(shape)
         .overlay(shape.strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
         .shadow(color: step.power == .on ? main.color.opacity(0.75) : .clear, radius: 9)
     }
@@ -131,7 +133,7 @@ struct TVCard: View {
                     Image(systemName: "power").font(.system(size: 19, weight: .bold)).foregroundStyle(link.isOn ? Look.red : Look.mark)
                         .frame(width: 46, height: 46).background(Circle().fill(.white.opacity(0.10)))
                 }
-                .buttonStyle(SinkStyle())
+                .buttonStyle(PressStyle(lens: 23))
                 .accessibilityLabel(link.isOn ? "Turn \(link.tv.name) off" : "Turn \(link.tv.name) on")
             }
             if link.isOn {
@@ -154,7 +156,21 @@ struct TVCard: View {
                     }
                     .accessibilityHint("Turns only the picture off. The sound stays on.")
                 }
-                .buttonStyle(SinkStyle())
+                .buttonStyle(PressStyle(lens: 18, grow: 1.05))
+            }
+            ForEach(hub.boxes(on: link)) { box in
+                HStack(spacing: 10) {
+                    Image(systemName: "play.tv.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(Look.quiet)
+                    Text(box.brand + " box").font(.system(size: 15, weight: .semibold)).foregroundStyle(Look.mark)
+                    Text(box.state == .on ? "On" : box.state == .asleep ? "Asleep" : "Not answering").font(.system(size: 14)).foregroundStyle(Look.quiet)
+                    Spacer()
+                    Button { hub.buzz(); hub.toggle(box) } label: {
+                        Image(systemName: "power").font(.system(size: 17, weight: .bold)).foregroundStyle(box.state == .on ? Look.red : Look.mark)
+                            .frame(width: 46, height: 44).background(Capsule().fill(.white.opacity(0.10)))
+                    }
+                    .buttonStyle(PressStyle(lens: 22))
+                    .accessibilityLabel(box.state == .on ? "Turn the \(box.brand) box off" : "Turn the \(box.brand) box on")
+                }
             }
         }
         .padding(14)
@@ -222,7 +238,7 @@ struct VolumeBar: View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
                 Color.white.opacity(0.10)
-                let (main, second) = hub.light(for: link.view)
+                let (main, second) = hub.tone(for: link.view)
                 Rectangle().fill(LinearGradient(colors: [second.mixed(with: main, 0.5).color, main.lighter(0.12).color], startPoint: .leading, endPoint: .trailing))
                     .frame(width: space.size.width * CGFloat(now) / 100).shadow(color: main.color.opacity(0.8), radius: 10).opacity(link.muted ? 0.3 : 0.9)
                 HStack {
@@ -294,7 +310,7 @@ struct SceneEditor: View {
                 }
             }
         }
-        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
+        .tint(hub.tint).toggleStyle(SwitchToggleStyle(tint: hub.on))
         .onAppear {
             for link in hub.links where !scene.steps.contains(where: { $0.id == link.id }) { scene.steps.append(.init(id: link.id)) }
         }
@@ -380,7 +396,7 @@ struct MessageSheet: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .tint(Look.tint).padding(20).padding(.top, 12)
+        .tint(hub.tint).padding(20).padding(.top, 12)
         .onAppear { typing = true }
         .presentationDetents([.height(230)]).presentationDragIndicator(.visible)
     }
@@ -421,7 +437,7 @@ struct YouTubeSheet: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
                 .disabled(TVScene.youTubeVideo(in: text) == nil)
         }
-        .tint(Look.tint).padding(20).padding(.top, 12)
+        .tint(hub.tint).padding(20).padding(.top, 12)
         .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
     }
 }

@@ -229,7 +229,7 @@ struct PhotosSheet: View {
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Look.ink)
             }
-            .padding(20).tint(Look.tint)
+            .padding(20).tint(hub.tint)
             .navigationTitle("Photos on the TV").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

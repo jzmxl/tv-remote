@@ -72,7 +72,7 @@ struct VirginSignIn: View {
                 }
             }
         }
-        .tint(Look.tint)
+        .tint(hub.tint)
         .onChange(of: hub.virgin.state) { _, now in
             guard sent, now == .ready else { return }
             hub.assignBox()

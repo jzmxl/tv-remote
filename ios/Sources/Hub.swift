@@ -15,6 +15,8 @@ final class Hub {
     private(set) var running: String?
     /// The iPhone's volume buttons change the TV's volume.
     var volumeButtons: Bool { didSet { UserDefaults.standard.set(volumeButtons, forKey: "volumeButtons"); updateVolumeButtons() } }
+    /// The app's colour. Nil takes it from whatever the TVs are showing.
+    var colour: Glow? { didSet { store(colour, "colour") } }
     var flipWheel: Bool { didSet { UserDefaults.standard.set(flipWheel, forKey: "flipWheel") } }
     /// A short message shown above the remote for a few seconds.
     private(set) var note = ""
@@ -41,6 +43,7 @@ final class Hub {
         shortcuts = read("shortcuts") ?? Self.usualShortcuts
         haptics = store.object(forKey: "haptics") as? Bool ?? true
         flipWheel = store.bool(forKey: "flipWheel")
+        colour = store.string(forKey: "testColour").flatMap { name in Glow.choices.first { $0.name == name }?.glow } ?? (store.string(forKey: "testTVs") == nil ? read("colour") : nil)
         if let address = store.string(forKey: "testVirgin").flatMap(URL.init(string:)) {
             virgin = VirginAccount(home: address, store: VirginStore.memory(), open: WebWire.open)
         } else {
@@ -50,8 +53,8 @@ final class Hub {
         if let hosts = store.string(forKey: "testTVs") {
             // Used by the build to try the app against pretend TVs.
             testing = true
-            let names = ["Living Room", "Bedroom"]
-            links = hosts.split(separator: ",").enumerated().map { makeLink(SavedTV(name: names[$0.offset % 2], host: String($0.element))) }
+            let names = ["Living Room", "Bedroom", "OLED55G26LA"]
+            links = hosts.split(separator: ",").enumerated().map { makeLink(SavedTV(name: names[$0.offset % 3], host: String($0.element))) }
             chosen = Set(links.prefix(store.object(forKey: "testChosen") as? Int ?? Int(store.string(forKey: "testChosen") ?? "") ?? 9).map(\.id))
             if let box = store.string(forKey: "testSky") { links.last?.tv.sky = SavedBox(id: box, input: "com.webos.app.hdmi2") }
         } else {
@@ -130,11 +133,24 @@ final class Hub {
 
     /// What each TV gives off. Only the ones that are on and facing you light the room.
     var lamps: [Lamp] {
-        zip(links, Stage.screens(links.count)).map { link, spot in
-            let (main, second) = light(for: link.view)
-            return Lamp(id: link.id, x: spot.midX, glow: main, second: second, level: link.view.isLit && chosen.contains(link.id) ? 1 : 0)
+        let all = zip(links, spots).map { link, spot in
+            let (main, second) = tone(for: link.view)
+            return Lamp(id: link.id, x: spot.midX, width: spot.width, glow: main, second: second, level: link.view.isLit && chosen.contains(link.id) ? 1 : 0)
         }
+        // A chosen colour stays, faintly, with every TV off.
+        guard let colour else { return all }
+        return all + [Lamp(id: "room", x: 220, glow: colour, second: .partner(of: colour), level: all.lit.isEmpty ? 0.40 : 0)]
     }
+
+    /// Where each TV stands on the stage.
+    var spots: [CGRect] { Stage.screens(links.map { chosen.contains($0.id) }) }
+
+    /// The colour that a TV gives the keys: the chosen one, or the TV's own.
+    func tone(for view: Showing) -> (Glow, Glow) { colour.map { ($0, .partner(of: $0)) } ?? light(for: view) }
+
+    /// For links and buttons on sheets, and for switches. Sheets keep one colour whatever is on.
+    var tint: Color { colour?.lighter(0.42).color ?? Look.tint }
+    var on: Color { colour?.color ?? Look.on }
 
     func light(for view: Showing) -> (Glow, Glow) {
         switch view {
@@ -187,6 +203,70 @@ final class Hub {
         chosen.remove(link.id)
         if chosen.isEmpty, let first = links.first { chosen = [first.id] }
         saveTVs()
+    }
+
+    // MARK: Volume knob
+
+    @ObservationIgnored private var aims: [String: Int] = [:]
+    @ObservationIgnored private var lastTurn = Date.distantPast
+
+    /// Whether any TV can still go this way. Nil means that they are all off.
+    func canTurn(up: Bool) -> Bool? {
+        let on = active.filter(\.isOn)
+        guard !on.isEmpty else { return nil }
+        // While turning, count ahead of the TVs' answers. After a pause, believe the TVs again.
+        if Date().timeIntervalSince(lastTurn) > 0.5 { aims = [:] }
+        return on.contains { hasRoom($0, up: up) }
+    }
+
+    func turnVolume(up: Bool) {
+        lastTurn = Date()
+        for link in active where link.isOn && hasRoom(link, up: up) {
+            link.press(up ? "VOLUMEUP" : "VOLUMEDOWN")
+            if let now = aims[link.id] ?? link.volume { aims[link.id] = now + (up ? 1 : -1) }
+        }
+    }
+
+    private func hasRoom(_ link: TVLink, up: Bool) -> Bool {
+        guard let top = link.loudest, let now = aims[link.id] ?? link.volume else { return true }
+        return up ? now < top : now > 0
+    }
+
+    // MARK: Boxes
+
+    /// A Sky or Virgin box that can be turned on or off, whatever its TV is doing.
+    struct Box: Identifiable {
+        enum State { case on, asleep, away }
+        let id: String
+        let brand: String
+        let state: State
+        let press: @MainActor () -> Void
+    }
+
+    func boxes(on link: TVLink) -> [Box] {
+        var all: [Box] = []
+        if let sky = link.sky {
+            all.append(Box(id: "sky" + sky.host, brand: "Sky", state: sky.power == .on ? .on : sky.power == .standby ? .asleep : .away) { sky.press(0) })
+        }
+        if let set = link.tv.virgin {
+            let power = virgin.state == .ready ? virgin.box(set.id)?.power : nil
+            all.append(Box(id: "virgin" + set.id, brand: "Virgin", state: power == .on ? .on : power == .standby ? .asleep : .away) { [virgin] in virgin.press("Power", on: set.id) })
+        }
+        return all
+    }
+
+    /// The boxes on the TVs being controlled, once each.
+    var boxes: [Box] {
+        var seen = Set<String>()
+        return active.flatMap { boxes(on: $0) }.filter { seen.insert($0.id).inserted }
+    }
+
+    func toggle(_ box: Box) {
+        switch box.state {
+        case .away: say("The \(box.brand) box isn't answering. If it's fully off, press the button on the box once")
+        case .asleep: box.press(); say("Turning the \(box.brand) box on")
+        case .on: box.press(); say("Turning the \(box.brand) box off")
+        }
     }
 
     // MARK: Keys

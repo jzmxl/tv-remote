@@ -2,7 +2,7 @@ import CoreMotion
 import SwiftUI
 
 /// A colour of light, kept as plain numbers so that lights can be mixed and faded.
-struct Glow: Equatable, Sendable {
+struct Glow: Codable, Equatable, Sendable {
     var r: Double, g: Double, b: Double
 
     static let white = Glow(r: 1, g: 1, b: 1)
@@ -42,6 +42,8 @@ struct Glow: Equatable, Sendable {
 struct Lamp: Equatable, Identifiable, Sendable {
     let id: String
     var x: Double
+    /// How wide its TV is. Nothing for the light of a chosen colour with every TV off.
+    var width = 0.0
     var glow: Glow
     var second: Glow
     /// 0 for a TV that is off or turned away.
@@ -67,14 +69,15 @@ extension [Lamp] {
     }
 
     var numbers: LampNumbers {
-        get { LampNumbers(flatMap { [$0.x, $0.glow.r, $0.glow.g, $0.glow.b, $0.second.r, $0.second.g, $0.second.b, $0.level] }) }
+        get { LampNumbers(flatMap { [$0.x, $0.width, $0.glow.r, $0.glow.g, $0.glow.b, $0.second.r, $0.second.g, $0.second.b, $0.level] }) }
         set {
-            for index in indices where newValue.values.count >= (index + 1) * 8 {
-                let v = newValue.values[(index * 8)..<(index * 8 + 8)].map { $0 }
+            for index in indices where newValue.values.count >= (index + 1) * 9 {
+                let v = newValue.values[(index * 9)..<(index * 9 + 9)].map { $0 }
                 self[index].x = v[0]
-                self[index].glow = Glow(r: v[1], g: v[2], b: v[3])
-                self[index].second = Glow(r: v[4], g: v[5], b: v[6])
-                self[index].level = v[7]
+                self[index].width = v[1]
+                self[index].glow = Glow(r: v[2], g: v[3], b: v[4])
+                self[index].second = Glow(r: v[5], g: v[6], b: v[7])
+                self[index].level = v[8]
             }
         }
     }
@@ -103,7 +106,6 @@ struct LampNumbers: VectorArithmetic, Sendable {
 /// The dark room behind everything: each TV's light on the wall, and where it falls below.
 struct RoomLight: View, Animatable {
     var lamps: [Lamp]
-    let screen: CGSize
     /// Each key press makes the TVs flare for a moment, as a sign that it was sent.
     let pulse: Int
 
@@ -119,20 +121,20 @@ struct RoomLight: View, Animatable {
                 // Each side of the wall takes the colour of that side of the picture.
                 let both = LinearGradient(colors: [light, lamp.glow.mixed(with: lamp.second, 0.35).color, lamp.second.color], startPoint: .topLeading, endPoint: .bottomTrailing)
                 RoundedRectangle(cornerRadius: 26).fill(both)
-                    .frame(width: screen.width + 18, height: screen.height + 16)
+                    .frame(width: lamp.width + 18, height: lamp.width * 9 / 16 + 20)
                     .blur(radius: 22)
                     .keyframeAnimator(initialValue: 0.0, trigger: pulse) { glow, extra in
-                        glow.opacity(min(1, (0.80 + extra) * lamp.level))
+                        glow.opacity(lamp.width > 1 ? min(1, (0.80 + extra) * lamp.level) : 0)
                     } keyframes: { _ in
                         LinearKeyframe(0.20, duration: 0.05)
                         CubicKeyframe(0, duration: 0.40)
                     }
-                    .position(x: lamp.x, y: Lamp.height)
+                    .position(x: lamp.x, y: Stage.shelf - 6 - lamp.width * 9 / 32)
                 Ellipse().fill(both)
-                    .frame(width: screen.width * 1.6, height: 210)
+                    .frame(width: max(lamp.width, 190) * 1.6, height: 210)
                     .blur(radius: 62).opacity(0.46 * lamp.level)
                     .position(x: lamp.x, y: Lamp.height + 6)
-                EllipticalGradient(stops: [.init(color: light.opacity(0.40), location: 0), .init(color: light.opacity(0.17), location: 0.45), .init(color: .clear, location: 1)],
+                EllipticalGradient(stops: [.init(color: light.opacity(0.40), location: 0), .init(color: light.opacity(0.17), location: 0.45), .init(color: light.opacity(0.045), location: 0.75), .init(color: .clear, location: 1)],
                                    center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
                     .frame(width: 440, height: 760)
                     .mask(alignment: .bottom) { Rectangle().frame(height: 380) }

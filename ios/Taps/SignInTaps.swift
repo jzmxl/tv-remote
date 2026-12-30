@@ -12,6 +12,18 @@ final class SignInTaps: XCTestCase {
         top.press(forDuration: 0.02, thenDragTo: right, withVelocity: 260, thenHoldForDuration: 0.6)
         picture("dial")
         sleep(2)
+        // Five quarter turns down is more than either TV has left, so both must stop at nought.
+        for _ in 0..<5 { right.press(forDuration: 0.02, thenDragTo: top, withVelocity: 260, thenHoldForDuration: 0.2) }
+        picture("silent")
+        for name in ["Up", "Guide", "Open Jellyfin"] { middle(app.buttons[name]).press(forDuration: 0.25) ; usleep(700_000) }
+        // Along the bar and back, with the lens.
+        let first = middle(app.buttons["Remote"]), last = middle(app.buttons["Quick"])
+        first.press(forDuration: 0.1, thenDragTo: last, withVelocity: 220, thenHoldForDuration: 0.5)
+        sleep(1)
+        XCTAssert(app.buttons["Quick"].isSelected, "Sliding along the bar didn't open Quick")
+        last.press(forDuration: 0.1, thenDragTo: first, withVelocity: 500, thenHoldForDuration: 0.2)
+        sleep(1)
+        XCTAssert(app.buttons["Remote"].isSelected, "Sliding back didn't open Remote")
 
         // Turning one TV away leaves the other in control.
         let far = app.buttons["Bedroom"]
@@ -31,7 +43,7 @@ final class SignInTaps: XCTestCase {
         sleep(2)
         picture("off")
         for name in ["Numbers", "Touchpad", "Quick", "Remote"] {
-            tap(app.buttons[name])
+            press(app.buttons[name])
             sleep(1)
             XCTAssert(app.buttons[name].isSelected, "\(name) didn't open")
         }
@@ -58,9 +70,11 @@ final class SignInTaps: XCTestCase {
         // The Sky test leaves the pretend TV on another input.
         input("Virgin TV", in: app)
         XCTAssert(app.buttons["Virgin home"].waitForExistence(timeout: 30), "The remote isn't controlling the box")
-        tap(app.buttons["Numbers"])
+        press(app.buttons["Numbers"])
         tap(app.buttons["7"])
         picture("typed")
+        sleep(3)
+        tap(app.buttons["Virgin box power"].firstMatch)
         sleep(3)
     }
 
@@ -86,17 +100,22 @@ final class SignInTaps: XCTestCase {
         tap(app.buttons["Done"])
         input("Sky Q", in: app)
         XCTAssert(app.buttons["Sky home"].waitForExistence(timeout: 30), "The remote isn't controlling the box")
-        tap(app.buttons["Numbers"])
+        press(app.buttons["Numbers"])
         for key in ["4", "0", "1"] { tap(app.buttons[key].firstMatch) }
         sleep(1)
-        tap(app.buttons["Remote"])
+        press(app.buttons["Remote"])
         sleep(1)
         for key in ["Guide", "Channel up"] { tap(app.buttons[key].firstMatch) }
         sleep(8)
         picture("sky-remote")
         tap(app.buttons["More keys"])
         tap(app.buttons["Sky options"])
-        sleep(3)
+        sleep(2)
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        tap(app.buttons["Sky box power"].firstMatch)
+        sleep(4)
+        picture("sky-asleep")
     }
 
     private func start(_ arguments: [String]) -> XCUIApplication {

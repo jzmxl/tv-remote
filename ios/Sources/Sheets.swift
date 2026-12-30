@@ -36,7 +36,7 @@ struct AppsSheet: View {
                                 }
                                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                             }
-                            .buttonStyle(SinkStyle())
+                            .buttonStyle(PressStyle(grow: 1.08))
                             .accessibilityLabel(app.title)
                         }
                     }
@@ -51,7 +51,7 @@ struct AppsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(Look.tint)
+        .tint(hub.tint)
         .presentationDetents([.fraction(0.72), .large])
     }
 
@@ -75,7 +75,7 @@ struct AppsSheet: View {
                 shape.strokeBorder(here ? AnyShapeStyle(.white.opacity(0.95)) : AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)), lineWidth: here ? 2 : 0.8)
             }
         }
-        .buttonStyle(SinkStyle())
+        .buttonStyle(PressStyle(lens: 22))
         .accessibilityLabel(input.title)
         .accessibilityAddTraits(here ? .isSelected : [])
     }
@@ -108,7 +108,7 @@ struct MoreKeys: View {
         VStack(spacing: 18) {
             HStack(spacing: 12) {
                 ForEach(colours, id: \.0) { name, colour in
-                    Key(name: name.capitalized, sinks: true) { hub.press(name) } face: {
+                    Key(name: name.capitalized, lens: 20) { hub.press(name) } face: {
                         Capsule().fill(LinearGradient(colors: [colour, colour.mix(with: .black, by: 0.35)], startPoint: .top, endPoint: .bottom))
                             .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
                             .shadow(color: colour.opacity(0.45), radius: 10).frame(maxWidth: .infinity).frame(height: 44)
@@ -117,15 +117,15 @@ struct MoreKeys: View {
             }
             HStack(spacing: 10) {
                 ForEach(media, id: \.2) { name, symbol, key in
-                    Key(name: name, sinks: true) { hub.press(key) } face: { Symbol(name: symbol, size: 19).modifier(SheetKey(height: 54)) }
+                    Key(name: name, lens: 20) { hub.press(key) } face: { Symbol(name: symbol, size: 19).modifier(SheetKey(height: 54)) }
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(boxKeys + others, id: \.1) { name, key in
-                    Key(name: name, sinks: true) { hub.press(key) } face: { word(name) }
+                    Key(name: name, lens: 20) { hub.press(key) } face: { word(name) }
                 }
-                Key(name: "Speak", instant: false, sinks: true) { sheet = .voice } face: { word("Speak") }
-                Key(name: "Keyboard", instant: false, sinks: true) { sheet = .keyboard } face: { word("Keyboard") }
+                Key(name: "Speak", instant: false, lens: 20) { sheet = .voice } face: { word("Speak") }
+                Key(name: "Keyboard", instant: false, lens: 20) { sheet = .keyboard } face: { word("Keyboard") }
             }
         }
         .padding(20).padding(.top, 16)
@@ -283,7 +283,7 @@ struct VoiceSheet: View {
                 .buttonStyle(.bordered)
             }
         }
-        .controlSize(.large).tint(Look.tint)
+        .controlSize(.large).tint(hub.tint)
         .padding(24)
         .task {
             hub.pauseVolumeButtons()
@@ -332,6 +332,14 @@ struct SettingsSheet: View {
                     Text("Turn a TV on to see all of its apps here.")
                 }
                 Section {
+                    ColourPicker()
+                    ColorPicker("Your own colour", selection: Binding { hub.colour?.color ?? Look.on } set: { hub.colour = Glow($0) }, supportsOpacity: false)
+                } header: {
+                    Text("Colour")
+                } footer: {
+                    Text("The first one lights the remote with whatever your TVs are showing. The others keep it the same colour.")
+                }
+                Section {
                     Toggle("Vibrate on each press", isOn: $hub.haptics)
                     Toggle("iPhone volume buttons change the TV", isOn: $hub.volumeButtons)
                     Toggle("Reverse the scroll wheel", isOn: $hub.flipWheel)
@@ -349,13 +357,41 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
+        .tint(hub.tint).toggleStyle(SwitchToggleStyle(tint: hub.on))
     }
 
     /// Keeps the current choice in the list, even while its TV is off.
     private func choices(for index: Int) -> [TVApp] {
         let current = hub.shortcuts[index]
         return [current] + hub.apps.filter { $0 != current }
+    }
+}
+
+/// The app's colour: from the TVs, or one that stays.
+private struct ColourPicker: View {
+    @Environment(Hub.self) private var hub
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 14) {
+            swatch("From the TV", AngularGradient(colors: Glow.choices.prefix(8).map(\.glow.color) + [Glow.choices[0].glow.color], center: .center), on: hub.colour == nil, symbol: "tv.fill") { hub.colour = nil }
+            ForEach(Glow.choices, id: \.name) { choice in
+                swatch(choice.name, LinearGradient(colors: [choice.glow.lighter(0.25).color, choice.glow.color], startPoint: .top, endPoint: .bottom), on: hub.colour == choice.glow) { hub.colour = choice.glow }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func swatch(_ name: String, _ fill: some ShapeStyle, on: Bool, symbol: String? = nil, _ action: @escaping () -> Void) -> some View {
+        Button {
+            hub.buzz(.light)
+            withAnimation(.snappy) { action() }
+        } label: {
+            Circle().fill(fill).frame(width: 42, height: 42)
+                .overlay { if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3) } }
+                .padding(4).overlay(Circle().strokeBorder(.white.opacity(on ? 1 : 0), lineWidth: 2.5))
+        }
+        .buttonStyle(PressStyle(grow: 1.12))
+        .accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

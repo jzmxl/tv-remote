@@ -107,6 +107,18 @@ final class IconStore {
 }
 
 extension Glow {
+    /// The colours offered in Settings.
+    static let choices: [(name: String, glow: Glow)] = [
+        ("Violet", Glow(r: 0.50, g: 0.36, b: 1)), ("Blue", Glow(r: 0.06, g: 0.46, b: 1)), ("Cyan", Glow(r: 0.10, g: 0.80, b: 1)),
+        ("Green", Glow(r: 0.14, g: 0.86, b: 0.44)), ("Gold", Glow(r: 1, g: 0.74, b: 0.18)), ("Orange", Glow(r: 1, g: 0.46, b: 0.12)),
+        ("Red", Glow(r: 1, g: 0.14, b: 0.20)), ("Pink", Glow(r: 1, g: 0.30, b: 0.66)), ("White", Glow(r: 0.86, g: 0.90, b: 1)),
+    ]
+
+    init?(_ colour: Color) {
+        guard let space = CGColorSpace(name: CGColorSpace.displayP3), let parts = UIColor(colour).cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components, parts.count >= 3 else { return nil }
+        self.init(r: min(max(parts[0], 0), 1), g: min(max(parts[1], 0), 1), b: min(max(parts[2], 0), 1))
+    }
+
     /// A deeper neighbour, for apps that only have one colour.
     static func partner(of main: Glow) -> Glow {
         let (hue, saturation, _) = main.hsv

@@ -17,7 +17,7 @@ extension TVLink {
         case .off, .standby: return Date() < wakingUntil ? .warming : .dark
         case .connecting: return .warming
         case .pairing: return .words("Choose Accept")
-        case .refused: return .words("Not allowed yet")
+        case .refused: return .words("Tap to ask again")
         case .on: break
         }
         if screenOff { return .dark }
@@ -37,7 +37,7 @@ extension TVLink {
         case .off, .standby: return Date() < wakingUntil ? "Waking" : "Off"
         case .connecting: return "Connecting"
         case .pairing: return "Choose Accept on the TV"
-        case .refused: return "Tap it to ask again"
+        case .refused: return "Tap to ask again"
         case .on: return screenOff ? "Picture off" : showing.isEmpty ? "On" : showing
         }
     }
@@ -63,6 +63,13 @@ struct Display: View {
                 Capsule().fill(.white).frame(width: size.width * 0.46, height: 1.5).shadow(color: .white, radius: 5)
                     .phaseAnimator([0.12, 0.75]) { line, strength in line.opacity(strength) } animation: { _ in .easeInOut(duration: 0.8) }
             }
+            if !lit {
+                VStack(spacing: size.height * (view == .warming ? 0.24 : 0.02)) {
+                    Text(link.tv.name).font(.system(size: max(11, size.height * 0.15), weight: .semibold)).foregroundStyle(.white.opacity(0.86))
+                    Text(link.caption).font(.system(size: max(10, size.height * 0.12), weight: .medium)).foregroundStyle(.white.opacity(0.55))
+                }
+                .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 7).transition(.opacity)
+            }
             if view == .dark {
                 Circle().fill(Look.red).frame(width: 3, height: 3).shadow(color: Look.red, radius: 3).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 5)
             }
@@ -82,7 +89,11 @@ struct Display: View {
             RadialGradient(colors: [main.lighter(0.14).color, main.color.opacity(0.55), .clear], center: .init(x: 0.26, y: 0.14), startRadius: 0, endRadius: size.width * 0.60)
             content(view)
             if hub.chosen.contains(link.id), !hub.typed.isEmpty { corner(Text(hub.typed).font(.system(size: size.height * 0.27, weight: .bold).width(.expanded)).monospacedDigit(), .topTrailing) }
-            if link.muted { corner(Image(systemName: "speaker.slash.fill").font(.system(size: size.height * 0.12, weight: .bold)), .topLeading) }
+            corner(HStack(spacing: 5) {
+                // With nothing else to show, the name goes in the middle instead.
+                if view != .plain { Text(link.tv.name).font(.system(size: max(10, size.height * 0.115), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
+                if link.muted { Image(systemName: "speaker.slash.fill").font(.system(size: size.height * 0.11, weight: .bold)) }
+            }, .topLeading)
         }
         .foregroundStyle(.white)
     }
@@ -95,7 +106,11 @@ struct Display: View {
     private func content(_ view: Showing) -> some View {
         switch view {
         case .app(let app):
-            AppTile(app: app, side: size.height * 0.50)
+            VStack(spacing: size.height * 0.05) {
+                AppTile(app: app, side: size.height * 0.42)
+                Text(app.title).font(.system(size: max(9, size.height * 0.105), weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).shadow(color: .black.opacity(0.5), radius: 3)
+            }
+            .padding(.horizontal, 8).offset(y: size.height * 0.07)
         case .channel(let number, let name, _):
             HStack(alignment: .firstTextBaseline, spacing: size.height * 0.08) {
                 if !number.isEmpty { Text(number).font(.system(size: size.height * 0.25, weight: .bold).width(.expanded)) }
@@ -114,7 +129,7 @@ struct Display: View {
         case .words(let words):
             Text(words).font(.system(size: size.height * 0.15, weight: .semibold)).multilineTextAlignment(.center).padding(8)
         default:
-            EmptyView()
+            Text(link.tv.name).font(.system(size: max(13, size.height * 0.18), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 8)
         }
     }
 
@@ -151,7 +166,7 @@ struct TVs: View {
     let settings: (TVLink) -> Void
 
     var body: some View {
-        let spots = Stage.screens(hub.links.count)
+        let spots = hub.spots
         ZStack(alignment: .topLeading) {
             ForEach(Array(zip(hub.links, spots)), id: \.0.id) { link, spot in reflection(link, spot) }
             shelf
@@ -163,7 +178,7 @@ struct TVs: View {
     }
 
     private var shelf: some View {
-        let lamps = hub.lamps
+        let lamps = hub.lamps.filter { $0.width > 0 }
         return Rectangle().fill(LinearGradient(
             stops: [.init(color: .clear, location: 0)] + lamps.map { .init(color: $0.level > 0 ? $0.glow.lighter(0.55).color.opacity(0.8) : .white.opacity(0.12), location: $0.x / Stage.size.width) }
                 + [.init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
@@ -206,7 +221,7 @@ struct TVSet: View {
                 Stand().fill(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.04)], startPoint: .top, endPoint: .bottom))
                     .frame(width: size.width * 0.34, height: 6)
             }
-            .brightness(on ? 0 : -0.16).saturation(on ? 1 : 0.55).opacity(on ? 1 : 0.62)
+            .brightness(on ? 0 : -0.06).saturation(on ? 1 : 0.55).opacity(on ? 1 : 0.72)
             .rotation3DEffect(.degrees(on ? 0 : 32 * lean), axis: (0, 1, 0), anchor: .bottom, perspective: 0.62)
             .scaleEffect(on ? 1 : 0.84, anchor: .bottom)
             .contentShape(Rectangle())
@@ -241,38 +256,30 @@ private struct Stand: Shape {
     }
 }
 
-/// The TVs' names, what they are showing, and the power key.
-struct Captions: View {
+/// Power for the TVs, and for a Sky or Virgin box that is on one of them.
+struct PowerRow: View {
     @Environment(Hub.self) private var hub
 
     var body: some View {
-        let links = hub.links, pair = links.count == 2
-        ZStack(alignment: .topLeading) {
-            if pair {
-                caption(links[0].tv.name, links[0].caption, .leading, on: hub.chosen.contains(links[0].id)).position(x: 22 + 78, y: 170)
-                caption(links[1].tv.name, links[1].caption, .trailing, on: hub.chosen.contains(links[1].id)).position(x: 418 - 78, y: 170)
-            } else {
-                let names = hub.active.map(\.tv.name).formatted(.list(type: .and))
-                caption(names, hub.active.count == 1 ? hub.active[0].caption : hub.status, .leading, on: true, width: 300).position(x: 22 + 150, y: 170)
+        HStack(spacing: 8) {
+            key("Power", hub.active.count > 1 ? "TVs" : "TV", on: hub.active.contains(where: \.isOn)) { hub.power() }
+            ForEach(hub.boxes) { box in
+                key(box.brand + " box power", box.brand, on: box.state == .on, dim: box.state == .away) { hub.toggle(box) }
+                    .accessibilityValue(box.state == .on ? "On" : box.state == .asleep ? "Asleep" : "Not answering")
             }
-            Key(name: "Power", instant: false) { hub.power() } face: {
-                let on = hub.active.contains(where: \.isOn)
-                Image(systemName: "power").font(.system(size: 24, weight: .bold)).foregroundStyle(on ? Look.red : Look.mark)
-                    .frame(width: 58, height: 58).lit(Circle())
-            }
-            .contextMenu { Button("Turn all TVs off", systemImage: "power", role: .destructive) { hub.allOff() } }
-            .position(x: pair ? 220 : 418 - 29, y: 170)
+            if hub.links.count > 1 { key("Turn all TVs off", "All off", on: false) { hub.allOff() } }
         }
+        .frame(width: 404)
+        .position(x: 220, y: 171)
     }
 
-    private func caption(_ name: String, _ text: String, _ side: HorizontalAlignment, on: Bool, width: CGFloat = 156) -> some View {
-        VStack(alignment: side, spacing: 2) {
-            Text(name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(on ? 1 : 0.55))
-            Text(text).font(.system(size: 14)).foregroundStyle(.white.opacity(on ? 0.70 : 0.42)).contentTransition(.opacity)
+    private func key(_ name: String, _ word: String, on: Bool, dim: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Key(name: name, instant: false, action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "power").font(.system(size: 18, weight: .bold)).foregroundStyle(on ? Look.red : Look.mark)
+                Text(word).font(.system(size: 15, weight: .semibold)).foregroundStyle(Look.mark).lineLimit(1).fixedSize()
+            }
+            .opacity(dim ? 0.5 : 1).padding(.horizontal, 15).frame(height: 52).lit(Capsule())
         }
-        .lineLimit(1).minimumScaleFactor(0.75)
-        .frame(width: width, alignment: Alignment(horizontal: side, vertical: .center))
-        .animation(.smooth(duration: 0.3), value: text)
-        .accessibilityHidden(true)
     }
 }

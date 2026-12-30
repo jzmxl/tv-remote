@@ -14,7 +14,7 @@ struct TVRemoteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Root().environment(hub).preferredColorScheme(.dark).tint(Look.tint).task { await IconStore.shared.restore() }
+            Root().environment(hub).preferredColorScheme(.dark).tint(hub.tint).task { await IconStore.shared.restore() }
         }
         .onChange(of: phase, initial: true) { _, now in
             // iOS cuts connections in the background, so close them cleanly and reopen on return.
@@ -153,9 +153,9 @@ struct Chooser: View {
                     .foregroundStyle(on ? Look.ink : Look.mark)
                     .frame(maxWidth: .infinity).frame(height: 46)
                     .padding(.horizontal, 6)
-                    .background(Capsule().fill(on ? Look.tint : .white.opacity(0.12)))
+                    .background(Capsule().fill(on ? hub.tint : .white.opacity(0.12)))
                 }
-                .buttonStyle(SinkStyle())
+                .buttonStyle(PressStyle(lens: 23, grow: 1.04))
                 .accessibilityLabel(link.tv.name)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -173,7 +173,7 @@ private struct OneTV: View {
             TVSettings(link: link).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .tint(Look.tint).toggleStyle(SwitchToggleStyle(tint: Look.on))
+        .tint(hub.tint).toggleStyle(SwitchToggleStyle(tint: hub.on))
     }
 }
 

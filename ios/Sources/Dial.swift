@@ -11,6 +11,9 @@ struct Dial: View {
 
     @Environment(Hub.self) private var hub
     @State private var turn = 0.0
+    /// How far the dial has been pushed against its stop.
+    @State private var strain = 0.0
+    @State private var stopped = false
     @State private var grip = Grip.none
     @State private var repeated = false
     @State private var hold: Task<Void, Never>?
@@ -34,11 +37,18 @@ struct Dial: View {
         let lamps = hub.lamps, roll = Tilt.shared.roll
         ZStack {
             ZStack {
-                DialMetal(lamps: lamps, roll: roll, turn: turn).animation(.smooth(duration: 0.7), value: lamps)
+                DialMetal(lamps: lamps, roll: roll, turn: turn + strain).animation(.smooth(duration: 0.7), value: lamps)
                 ForEach(Arrow.allCases) { way in
                     Image(systemName: way.symbol).font(.system(size: 19, weight: .bold)).foregroundStyle(.white.opacity(pressed == way ? 1 : 0.92))
                         .shadow(color: pressed == way ? .white : .black.opacity(0.5), radius: pressed == way ? 9 : 2)
                         .offset(x: way.x * 98, y: way.y * 98)
+                }
+            }
+            .overlay {
+                // A drop of glass under the finger, as on iOS's own controls.
+                if let way = pressed {
+                    Color.clear.frame(width: 84, height: 84).glassEffect(.clear.tint(.white.opacity(0.12)), in: Circle()).offset(x: way.x * 98, y: way.y * 98)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity)).allowsHitTesting(false)
                 }
             }
             .rotation3DEffect(.degrees(pressed == nil ? 0 : 8), axis: (x: -(pressed?.y ?? 0), y: pressed?.x ?? 0, z: 0), perspective: 0.5)
@@ -82,10 +92,22 @@ struct Dial: View {
             // Too close to the middle to tell which way it is going.
             guard hypot(now.x, now.y) > 26 else { return }
             let angle = atan2(now.y, now.x), step = Self.short(angle - last)
+            // At silence, or as loud as the TV goes, the dial meets a stop. It gives a little, then holds.
+            guard let room = hub.canTurn(up: step > 0), room else {
+                grip = .turning(last: angle, left: 0)
+                strain = min(max(strain + step * 0.22, -0.13), 0.13)
+                if !stopped {
+                    stopped = true
+                    hub.buzz(.heavy)
+                    if hub.active.contains(where: \.isOn) { showLevelForAMoment() } else { hub.press("VOLUMEUP") }
+                }
+                return
+            }
+            if stopped { letGo() }
             turn += step
             var carry = left + step
             while abs(carry) >= Self.notch {
-                hub.press(carry > 0 ? "VOLUMEUP" : "VOLUMEDOWN")
+                hub.turnVolume(up: carry > 0)
                 hub.buzz(.rigid)
                 carry -= carry > 0 ? Self.notch : -Self.notch
             }
@@ -123,6 +145,12 @@ struct Dial: View {
         }
         grip = .none
         repeated = false
+        if stopped { letGo() }
+    }
+
+    private func letGo() {
+        stopped = false
+        withAnimation(.bouncy(duration: 0.35)) { strain = 0 }
     }
 
     private func showLevelForAMoment() {
@@ -172,7 +200,7 @@ private struct VolumeRing: View {
     private func arc(_ link: TVLink, whole: Double) -> some View {
         // Most listening happens in the lower third, so that part gets more of the ring.
         let part = pow(Double(min(max(link.volume ?? 0, 0), 100)) / 100, 0.6)
-        let light = hub.light(for: link.view).0.lighter(0.42).color
+        let light = hub.tone(for: link.view).0.lighter(0.42).color
         return ring(max(0.5, whole * part)).stroke(light, style: .init(lineWidth: bright ? 4 : 3, lineCap: .round))
             .shadow(color: light.opacity(0.9), radius: bright ? 7 : 4).shadow(color: light.opacity(0.55), radius: bright ? 18 : 11)
             .opacity(link.muted ? 0.22 : 1)

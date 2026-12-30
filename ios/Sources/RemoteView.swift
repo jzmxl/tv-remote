@@ -19,8 +19,8 @@ struct Key<Face: View>: View {
     let name: String
     var instant = true
     var repeats = false
-    /// For keys that aren't glass, which already gives under a finger by itself.
-    var sinks = false
+    /// For keys that aren't glass themselves: the roundness of the glass that forms over them under a finger.
+    var lens: CGFloat?
     let action: () -> Void
     @ViewBuilder let face: Face
     @State private var holding: Task<Void, Never>?
@@ -32,7 +32,7 @@ struct Key<Face: View>: View {
         } label: {
             face
         }
-        .buttonStyle(PressStyle(sinks: sinks) { down in if instant { down ? begin() : end() } })
+        .buttonStyle(PressStyle(lens: lens) { down in if instant { down ? begin() : end() } })
         .accessibilityLabel(name)
     }
 
@@ -66,16 +66,54 @@ struct Key<Face: View>: View {
     }
 }
 
+/// Glass swells and lights up under a finger, then wobbles back.
 struct PressStyle: ButtonStyle {
-    var sinks = false
+    var lens: CGFloat?
+    var grow = 1.07
     var changed: (Bool) -> Void = { _ in }
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        Pressable(label: configuration.label, down: configuration.isPressed, lens: lens, grow: grow, changed: changed)
+    }
+}
+
+private struct Pressable<Label: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    let label: Label
+    let down: Bool
+    let lens: CGFloat?
+    let grow: Double
+    let changed: (Bool) -> Void
+    @State private var lit = false
+    @State private var since = Date.distantPast
+
+    var body: some View {
+        label
+            .overlay {
+                if let lens, lit {
+                    Color.clear.glassEffect(.clear, in: RoundedRectangle(cornerRadius: lens, style: .continuous)).transition(.opacity).allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                EllipticalGradient(colors: [.white.opacity(0.50), .white.opacity(0.20), .clear], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                    .blendMode(.plusLighter).opacity(lit ? 1 : 0).allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
-            .brightness(configuration.isPressed ? 0.10 : 0)
-            .scaleEffect(configuration.isPressed && sinks ? 0.92 : 1)
-            .animation(configuration.isPressed ? .easeOut(duration: 0.08) : .bouncy(duration: 0.3), value: configuration.isPressed)
-            .onChange(of: configuration.isPressed) { _, down in changed(down) }
+            .scaleEffect(lit && !still ? grow : 1)
+            .animation(lit ? .snappy(duration: 0.11) : .bouncy(duration: 0.5, extraBounce: 0.22), value: lit)
+            .onChange(of: down) { _, now in
+                changed(now)
+                if now {
+                    since = Date()
+                    lit = true
+                } else {
+                    // Even the quickest tap shows for long enough to see.
+                    let left = 0.15 - Date().timeIntervalSince(since), mine = since
+                    Task {
+                        if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+                        if since == mine { lit = false }
+                    }
+                }
+            }
     }
 }
 
@@ -118,21 +156,27 @@ struct Stage: View {
     @Binding var sheet: Sheet?
     let settings: (TVLink) -> Void
 
-    /// Where each TV stands. The more there are, the smaller they get.
-    static func screens(_ count: Int) -> [CGRect] {
-        guard count > 0 else { return [] }
-        let gap = 14.0, width = min(214, (size.width - 36 - gap * Double(count - 1)) / Double(count))
-        let height = (width - 6) * 9 / 16 + 8, start = (size.width - width * Double(count) - gap * Double(count - 1)) / 2
-        return (0..<count).map { CGRect(x: start + Double($0) * (width + gap), y: shelf - 6 - height, width: width, height: height) }
+    /// Where each TV stands. With three or more, the ones that face you are given more of the shelf.
+    static func screens(_ facing: [Bool]) -> [CGRect] {
+        guard !facing.isEmpty else { return [] }
+        let count = Double(facing.count), gap = 14.0, room = size.width - 36 - gap * (count - 1)
+        let shares = facing.map { $0 && facing.count > 2 ? 1.5 : 1.0 }, whole = shares.reduce(0, +)
+        let widths = shares.map { min(214, room * $0 / whole) }
+        var left = (size.width - widths.reduce(0, +) - gap * (count - 1)) / 2
+        return widths.map { width in
+            defer { left += width + gap }
+            let height = (width - 6) * 9 / 16 + 8
+            return CGRect(x: left, y: shelf - 6 - height, width: width, height: height)
+        }
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoomLight(lamps: hub.lamps, screen: Self.screens(hub.links.count).first?.size ?? .zero, pulse: hub.pulse)
+            RoomLight(lamps: hub.lamps, pulse: hub.pulse)
                 .animation(.smooth(duration: 0.8), value: hub.lamps)
             Grain().frame(width: 520, height: 1040).position(x: 220, y: 430)
             TVs(settings: settings)
-            Captions()
+            PowerRow()
             Group {
                 switch page {
                 case .remote: pad { RemotePad(sheet: $sheet) }
@@ -201,7 +245,7 @@ struct RemotePad: View {
         ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 ForEach(Array(hub.shortcuts.enumerated()), id: \.offset) { _, app in
-                    Key(name: "Open " + app.title, instant: false, sinks: true) { hub.launch(app) } face: { AppTile(app: app) }
+                    Key(name: "Open " + app.title, instant: false, lens: 16) { hub.launch(app) } face: { AppTile(app: app) }
                     Spacer(minLength: 0)
                 }
                 Key(name: "Apps and inputs", instant: false) { sheet = .apps } face: {
@@ -380,37 +424,104 @@ struct Touchpad: View {
 
 // MARK: The bar
 
+/// The pages, on glass. Slide along it and a lens follows the finger: it trails a little, stretches with speed,
+/// and settles on the page where it is let go. After Lens Navbar Card by Sebastian Rinn (MIT).
 struct Bar: View {
+    private static let width = 330.0, inset = 5.0, cell = (width - inset * 2) / Double(Page.allCases.count)
+
     @Environment(Hub.self) private var hub
-    @Namespace private var space
+    @Environment(\.accessibilityReduceMotion) private var still
     @Binding var page: Page
     let settings: () -> Void
+    /// Where the lens is while a finger is on the bar.
+    @State private var finger: Double?
+    @State private var glass = false
+    @State private var stretch = 0.0
+    @State private var over = 0
+    @State private var rest: Task<Void, Never>?
+    @State private var clear: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 0) { ForEach(Page.allCases, id: \.self) { tab($0) } }
-                .padding(4).frame(height: 64).lit(Capsule())
+            tabs
             GlassKey("App settings", "slider.horizontal.3", side: 64, instant: false, action: settings)
         }
     }
 
-    private func tab(_ one: Page) -> some View {
-        let here = page == one
-        return Button {
-            hub.buzz(.light)
-            withAnimation(.snappy(duration: 0.34)) { page = one }
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: one.symbol).font(.system(size: 19, weight: .semibold)).frame(height: 24)
-                Text(one.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).fixedSize()
+    private var tabs: some View {
+        let x = finger ?? Self.middle(of: page)
+        return ZStack(alignment: .topLeading) {
+            Color.clear.frame(width: Self.width, height: 64).lit(Capsule(), touch: false)
+            Capsule().fill(.white.opacity(glass ? 0.07 : 0.17)).frame(width: Self.cell, height: 54).position(x: x, y: 32)
+            ForEach(Array(Page.allCases.enumerated()), id: \.element) { index, one in tab(one, near: glass ? closeness(index, x) : 0) }
+            if glass {
+                Color.clear.frame(width: Self.cell + 14, height: 74)
+                    .glassEffect(.clear.tint(hub.lamps.light(at: CGPoint(x: 220, y: 300)).glow.color.opacity(0.10)), in: Capsule())
+                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12), .white.opacity(0.40)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.9))
+                    .scaleEffect(x: 1 + stretch, y: 1 - stretch * 0.6)
+                    .position(x: x, y: 32)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity)).allowsHitTesting(false)
             }
-            .foregroundStyle(.white.opacity(here ? 1 : 0.74))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { if here { Capsule().fill(.white.opacity(0.17)).matchedGeometryEffect(id: "here", in: space) } }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(one.name)
-        .accessibilityAddTraits(here ? .isSelected : [])
+        .frame(width: Self.width, height: 64)
+        .contentShape(Capsule())
+        .gesture(DragGesture(minimumDistance: 0).onChanged(slide).onEnded { _ in land() })
+    }
+
+    private static func middle(of page: Page) -> Double { inset + cell * (Double(Page.allCases.firstIndex(of: page) ?? 0) + 0.5) }
+    private func closeness(_ index: Int, _ x: Double) -> Double { max(0, 1 - abs(x - Self.inset - Self.cell * (Double(index) + 0.5)) / (Self.cell * 0.9)) }
+
+    private func tab(_ one: Page, near: Double) -> some View {
+        let here = page == one
+        return VStack(spacing: 2) {
+            Image(systemName: one.symbol).font(.system(size: 19, weight: .semibold)).frame(height: 24)
+            Text(one.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(.white.opacity(here || near > 0.5 ? 1 : 0.74))
+        .scaleEffect(1 + near * 0.20)
+        .frame(width: Self.cell, height: 54).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore).accessibilityLabel(one.name).accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { open(one) }
+        .position(x: Self.middle(of: one), y: 32)
+    }
+
+    private func slide(_ drag: DragGesture.Value) {
+        let x = min(max(drag.location.x, Self.inset + Self.cell / 2 - 8), Self.width - Self.inset - Self.cell / 2 + 8)
+        let index = min(max(Int((drag.location.x - Self.inset) / Self.cell), 0), Page.allCases.count - 1)
+        clear?.cancel()
+        if finger == nil {
+            over = -1
+            withAnimation(.snappy(duration: 0.22)) { finger = x; glass = true }
+        } else {
+            // A soft spring makes the lens trail the finger a little.
+            withAnimation(.interactiveSpring(response: 0.20, dampingFraction: 0.74)) {
+                finger = x
+                stretch = still ? 0 : min(abs(drag.velocity.width) / 3200, 0.20)
+            }
+        }
+        guard index != over else { return }
+        over = index
+        hub.buzz(.light)
+        // The page opens once the lens rests on it, so sliding past one doesn't flash it up.
+        rest?.cancel()
+        rest = Task {
+            try? await Task.sleep(for: .milliseconds(130))
+            if !Task.isCancelled { open(Page.allCases[index]) }
+        }
+    }
+
+    private func land() {
+        rest?.cancel()
+        let target = Page.allCases.indices.contains(over) ? Page.allCases[over] : page
+        withAnimation(.bouncy(duration: 0.42, extraBounce: 0.12)) { finger = nil; stretch = 0; page = target }
+        clear = Task {
+            try? await Task.sleep(for: .milliseconds(240))
+            if !Task.isCancelled { withAnimation(.smooth(duration: 0.28)) { glass = false } }
+        }
+    }
+
+    private func open(_ one: Page) {
+        guard page != one else { return }
+        withAnimation(.snappy(duration: 0.34)) { page = one }
     }
 }

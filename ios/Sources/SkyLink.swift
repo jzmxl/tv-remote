@@ -146,6 +146,15 @@ final class SkyLink {
         guard queue.count < 12, queue.filter({ $0 == code }).count < 3 else { return }
         queue.append(code)
         guard sender == nil else { return }
+        // The box takes a few seconds to wake or sleep, so look again sooner than usual.
+        if code == 0 {
+            Task { [weak self] in
+                for wait in [1.5, 3, 4] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    await self?.refresh()
+                }
+            }
+        }
         sender = Task { [weak self] in
             while let self, !self.queue.isEmpty {
                 let next = self.queue.removeFirst()

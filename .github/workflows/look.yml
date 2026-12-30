@@ -24,12 +24,13 @@ jobs:
             -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|warning: |BUILD" | sort -u | head -120
       - name: Pictures
         run: |
-          for n in 2 6; do sudo ifconfig lo0 alias 127.0.0.$n; done
+          for n in 2 3 6; do sudo ifconfig lo0 alias 127.0.0.$n; done
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=tv -keyout key.pem -out cert.pem 2>/dev/null
           xcrun simctl boot "$(cat id.txt)"
           mkdir -p out; touch 1.log 2.log 6.log; T=venv/bin/python
           nohup $T test/fake_tv.py 127.0.0.1 1.log --app org.jellyfin.webos --volume 13 --no-typing > a.txt 2>&1 &
           nohup $T test/fake_tv.py 127.0.0.2 2.log --modern --cert cert.pem key.pem --app com.webos.app.hdmi2 --volume 24 --no-typing > b.txt 2>&1 &
+          nohup $T test/fake_tv.py 127.0.0.3 3.log --app com.webos.app.home --volume 6 --no-typing > c.txt 2>&1 &
           nohup $T test/fake_sky.py 127.0.0.6 6.log > e.txt 2>&1 &
           ID=$(cat id.txt); xcrun simctl bootstatus "$ID" -b | tail -1
           xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4
@@ -37,8 +38,11 @@ jobs:
           shot() { name=$1; wait=$2; shift 2; xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.tvremote "$@" > /dev/null; sleep $wait; xcrun simctl io "$ID" screenshot out/$name.png 2>/dev/null; }
           B="-testTVs 127.0.0.1,127.0.0.2 -testSky 127.0.0.6"
           shot warm 14 $B -testScreen remote
-          shot single 9 $B -testScreen remote -testChosen 1
-          shot apps 9 $B -testScreen apps
+          shot three 12 -testTVs 127.0.0.1,127.0.0.2,127.0.0.3 -testChosen 1 -testScreen remote
+          shot three-quick 9 -testTVs 127.0.0.1,127.0.0.2,127.0.0.3 -testSky 127.0.0.6 -testScreen quick
+          shot orange 9 $B -testScreen remote -testColour Orange
+          shot settings 9 $B -testScreen settings -testColour Green
+          shot off 12 -testTVs 127.0.0.8,127.0.0.9
       - name: Film
         run: |
           ID=$(cat id.txt); : > 1.log; : > 2.log
@@ -48,17 +52,9 @@ jobs:
           (cd ios && xcodebuild test-without-building -project TVRemote.xcodeproj -scheme TVRemote -destination "platform=iOS Simulator,id=$ID" \
             -derivedDataPath sim -only-testing:TVRemoteTaps/SignInTaps/testDial -resultBundlePath ../taps.xcresult) > taps.txt 2>&1 || bad=1
           kill -INT $V; wait $V || true
-          grep -E "error:|passed|failed" taps.txt | sort -u | head -20; echo "== TV 1"; cat 1.log; echo "== TV 2"; cat 2.log
+          grep -E "error:|passed|failed" taps.txt | sort -u | head -20; echo "== TV 1"; cat 1.log; echo "== TV 2"; cat 2.log; for l in 1 2; do echo "TV $l: up $(grep -c VOLUMEUP $l.log) down $(grep -c VOLUMEDOWN $l.log)"; done
           xcrun xcresulttool export attachments --path taps.xcresult --output-path taps && (cd taps && n=0; for f in *.png; do n=$((n+1)); cp "$f" ../out/tap$n.png; done) || true
           [ -z "$bad" ]
-      - name: A smaller phone
-        if: ${{ !cancelled() }}
-        run: |
-          SMALL=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'] in ('iPhone 17e','iPhone 16e')][-1])")
-          xcrun simctl boot "$SMALL" && xcrun simctl bootstatus "$SMALL" -b | tail -1
-          xcrun simctl install "$SMALL" ios/sim/Build/Products/Debug-iphonesimulator/TVRemote.app
-          xcrun simctl launch "$SMALL" uk.co.jzmxl.tvremote -testTVs 127.0.0.1,127.0.0.2 -testScreen remote > /dev/null; sleep 15
-          xcrun simctl io "$SMALL" screenshot out/small.png
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: look, path: out }

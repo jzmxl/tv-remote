@@ -71,6 +71,8 @@ final class TVLink: Identifiable {
     private(set) var state = State.connecting
     private(set) var volume: Int?
     private(set) var muted = false
+    /// The top of the TV's own scale. Nil when something else sets the volume, such as an amplifier.
+    private(set) var loudest: Int? = 100
     private(set) var foreground = ""
     private(set) var apps: [TVApp] = []
     private(set) var inputs: [TVInput] = []
@@ -363,7 +365,8 @@ final class TVLink: Identifiable {
 
     private func readVolume(_ payload: [String: Any]) {
         let status = payload["volumeStatus"] as? [String: Any] ?? payload
-        if let level = status["volume"] as? Int { volume = level }
+        if let level = status["volume"] as? Int { volume = level < 0 ? nil : level }
+        loudest = status["adjustVolume"] as? Bool == false ? nil : status["maxVolume"] as? Int ?? 100
         if let mute = (status["muteStatus"] ?? status["muted"] ?? status["mute"]) as? Bool { muted = mute }
     }
 
